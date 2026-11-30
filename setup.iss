@@ -2,6 +2,7 @@
 ; Build from the project root after creating dist\lml\lml.exe.
 
 #define AppName "LML"
+; Keep in sync with VERSION in lml_version.py.
 #define AppVersion "1.0.0-alpha"
 #define AppPublisher "nether1082"
 #define AppExeName "lml.exe"

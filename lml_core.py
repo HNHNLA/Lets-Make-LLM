@@ -27,12 +27,9 @@ class LMLCore:
         self.tokenizer = AutoTokenizer.from_pretrained(self.path, local_files_only=True)
         if self.tokenizer.pad_token is None and self.tokenizer.eos_token is not None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        load_args = {"local_files_only": True}
+        load_args = {"local_files_only": True, "torch_dtype": lml_config.INFERENCE_DTYPE}
         if self.device == "cuda":
-            load_args["torch_dtype"] = torch.float16
             load_args["device_map"] = "auto"
-        else:
-            load_args["torch_dtype"] = torch.float32
         self.model = AutoModelForCausalLM.from_pretrained(self.path, **load_args)
         if self.device in {"xpu", "cpu"}:
             self.model.to(self.device)
@@ -537,7 +534,9 @@ class LMLPipeline:
                 "Write a complete Python training script for causal language-model fine-tuning using "
                 "Hugging Face Transformers Trainer. Read the cleaned JSONL at DATASET_PATH. Load the "
                 "local base/factory model from MODEL_PATH with local_files_only=True and "
-                "torch_dtype=torch.float32 (keep model weights in fp32; use Trainer mixed-precision "
+                f"torch_dtype=torch.{lml_config.TRAINING_WEIGHT_DTYPE_NAME} (this script runs in its own "
+                "process, so ignore any lower-precision dtype LML used elsewhere to run models; keep "
+                "model weights in fp32 and use Trainer mixed-precision "
                 "autocast for fp16/bf16 rather than loading fp16 weights), and load the newly "
                 "generated tokenizer from TOKENIZER_PATH with AutoTokenizer.from_pretrained. Before training, "
                 "compare len(tokenizer) with model.get_input_embeddings().num_embeddings. If they differ, "

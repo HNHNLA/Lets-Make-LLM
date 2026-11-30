@@ -3,12 +3,15 @@
 set -euo pipefail
 
 PKG="lml"
-VERSION="1.0.0~alpha"
+# Single source of truth is lml_version.py; Debian marks pre-releases with "~".
+SRC_VERSION=$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' lml_version.py 2>/dev/null || true)
+[ -n "$SRC_VERSION" ] || { echo "could not read VERSION from lml_version.py (run this from the project root)" >&2; exit 1; }
+VERSION=$(printf '%s' "$SRC_VERSION" | tr '-' '~')
 MAINTAINER="nether1082 <gitdev@nether1082.pe.kr>"
 ROOT="build/${PKG}_${VERSION}"
 DEB="build/${PKG}_${VERSION}_all.deb"
 
-FILES="lml_core.py lml_engine.py lml_config.py lml_dataset_loader.py lml_utils.py lml_persona.md"
+FILES="lml_core.py lml_engine.py lml_config.py lml_dataset_loader.py lml_utils.py lml_version.py lml_persona.md"
 
 # Fail early if a source file is missing
 for f in $FILES; do

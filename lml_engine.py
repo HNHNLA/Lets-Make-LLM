@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.0.0-alpha"
+from lml_version import VERSION
 
 def resolve_persona_path():
     # Support source checkouts, editable installs, and the data-file install location.
@@ -108,10 +108,9 @@ def main(argv=None):
         from lml_utils import Logger
 
         raw_data = DatasetLoader(args.dataset).load_data()
-        import lml_config
         analyze_dataset(args.dataset, raw_data, lml_config.DEVICE)
         if args.logging:
-            Logger.log("LML v1.0.0-alpha pipeline started.", args.logging)
+            Logger.log(f"LML v{VERSION} pipeline started.", args.logging)
 
         pipeline = LMLPipeline(
             generator_path=args.ftllm,
