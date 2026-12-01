@@ -6,20 +6,17 @@ DEFAULT_MAX_LENGTH = 512
 
 
 def get_device():
-    # 1. NVIDIA (CUDA)
+    # 1. NVIDIA (CUDA) and AMD (ROCm). PyTorch ROCm builds expose their GPUs through
+    # the torch.cuda API. Merely being a ROCm build is not enough: without a usable
+    # GPU, is_available() is False and we must not report "cuda".
     if torch.cuda.is_available():
         return "cuda"
 
-    # 2. AMD (ROCm)
-    # PyTorch ROCm builds expose GPU operations through the torch.cuda API.
-    if hasattr(torch.version, "hip") and torch.version.hip is not None:
-        return "cuda"
-
-    # 3. Intel (XPU)
+    # 2. Intel (XPU)
     if hasattr(torch, "xpu") and torch.xpu.is_available():
         return "xpu"
 
-    # 4. CPU fallback
+    # 3. CPU fallback
     return "cpu"
 
 

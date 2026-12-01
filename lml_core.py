@@ -11,7 +11,15 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 import lml_config
 from lml_dataset_loader import write_cleaned_jsonl
-from lml_utils import extract_code, extract_json, validate_generated_python
+from lml_utils import (
+    extract_code,
+    extract_json,
+    truncate_for_prompt,
+    validate_generated_python,
+)
+
+MAX_TARGET_PARAMETERS_B = 10000
+
 
 class LMLCore:
     def __init__(self, model_path, role="generator"):
@@ -56,16 +64,25 @@ class LMLCore:
         # Generate one response from the currently loaded model.
         if self.model is None or self.tokenizer is None:
             raise RuntimeError(f"The {self.role} model is not loaded.")
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
-        ]
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
         if getattr(self.tokenizer, "chat_template", None):
-            rendered = self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
-        else:
+            try:
+                rendered = self.tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+            except Exception:
+                # Some chat templates (e.g. Gemma 2) reject the system role.
+                merged = [{"role": "user", "content": f"{system_prompt}\n\n{prompt}" if system_prompt else prompt}]
+                rendered = self.tokenizer.apply_chat_template(
+                    merged, tokenize=False, add_generation_prompt=True
+                )
+        elif system_prompt:
             rendered = f"System: {system_prompt}\nUser: {prompt}\nAssistant:"
+        else:
+            rendered = f"User: {prompt}\nAssistant:"
         inputs = self.tokenizer(rendered, return_tensors="pt")
         input_device = next(self.model.parameters()).device
         inputs = {key: value.to(input_device) for key, value in inputs.items()}
@@ -138,7 +155,7 @@ def summarize_dataset(raw_data):
         "rows": len(raw_data),
         "keys": keys,
         "value_types": type_summary,
-        "sample_rows": raw_data[:3],
+        "sample_rows": truncate_for_prompt(raw_data[:3]),
     }
 
 
@@ -231,15 +248,24 @@ class LMLPipeline:
             max_len=500,
         ))
         suggested = recommendation.get("recommended_parameters_b")
-        if isinstance(suggested, bool) or not isinstance(suggested, (int, float)) or suggested <= 0:
+        if (
+            isinstance(suggested, bool)
+            or not isinstance(suggested, (int, float))
+            or not 0 < suggested <= MAX_TARGET_PARAMETERS_B
+        ):
             raise ValueError("FTLLM returned an invalid recommended_parameters_b value.")
+        cautions = recommendation.get("cautions", [])
+        if isinstance(cautions, str):
+            cautions = [cautions]
+        elif not isinstance(cautions, list):
+            cautions = []
 
         print("\n" + "=" * 56)
         print(" LML INTERACTIVE MODEL SETTINGS")
         print("=" * 56)
         print(f"FTLLM recommendation: {suggested:g}B parameters")
         print(f"Reason: {recommendation.get('reason', 'No reason provided.')}")
-        for caution in recommendation.get("cautions", []):
+        for caution in cautions:
             print(f" - {caution}")
         print(
             "\nNote: this pipeline fine-tunes the existing --ftllm model. "
@@ -250,20 +276,37 @@ class LMLPipeline:
         choices = {"1": "auto", "2": "fp32", "3": "fp16", "4": "bf16"}
         default = "3" if hardware["device"] == "cuda" else "1"
         if sys.stdin is not None and sys.stdin.isatty():
-            answer = input(
-                f"Target parameter size in billions [Enter = {suggested:g}]: "
-            ).strip()
-            try:
-                target_size = float(answer) if answer else float(suggested)
-            except ValueError as exc:
-                raise ValueError("Target parameter size must be numeric.") from exc
+            def parse_size(answer):
+                if not answer:
+                    return float(suggested)
+                try:
+                    value = float(answer)
+                except ValueError:
+                    raise ValueError("Target parameter size must be numeric.") from None
+                if not 0 < value <= MAX_TARGET_PARAMETERS_B:
+                    raise ValueError(
+                        "Target parameter size must be greater than 0 and at most "
+                        f"{MAX_TARGET_PARAMETERS_B}."
+                    )
+                return value
 
+            def parse_precision(answer):
+                answer = answer or default
+                if answer not in choices:
+                    raise ValueError("Precision must be selected from 1, 2, 3, or 4.")
+                return answer
+
+            target_size = self._ask_until_valid(
+                f"Target parameter size in billions [Enter = {suggested:g}]: ", parse_size
+            )
             print("\nSelect training precision:")
             print("  1) auto  - choose a supported mode")
             print("  2) fp32  - full precision")
             print("  3) fp16  - half precision")
             print("  4) bf16  - bfloat16 (requires hardware support)")
-            selected = input(f"Precision [1-4, Enter = {default}]: ").strip() or default
+            selected = self._ask_until_valid(
+                f"Precision [1-4, Enter = {default}]: ", parse_precision
+            )
         else:
             # Non-interactive runs use the FTLLM size suggestion and safe automatic precision.
             target_size = float(suggested)
@@ -273,11 +316,6 @@ class LMLPipeline:
                 f"({target_size:g}B) and automatic precision."
             )
 
-        if not 0 < target_size <= 10000:
-            raise ValueError("Target parameter size must be greater than 0 and at most 10000.")
-        if selected not in choices:
-            raise ValueError("Precision must be selected from 1, 2, 3, or 4.")
-
         settings = {
             "target_parameters_b": target_size,
             "precision": choices[selected],
@@ -286,6 +324,33 @@ class LMLPipeline:
         }
         print(f"[i] Selected target: {target_size:g}B | precision: {choices[selected]}")
         return settings
+
+    @staticmethod
+    def _ask_until_valid(prompt, parse):
+        # Re-ask on bad input instead of aborting a run that has already loaded a model.
+        # End of input counts as an empty answer, which selects the default.
+        while True:
+            try:
+                answer = input(prompt).strip()
+            except EOFError:
+                answer = ""
+            try:
+                return parse(answer)
+            except ValueError as exc:
+                print(f"[!] {exc} Please try again.")
+
+    @staticmethod
+    def _script_python():
+        # A frozen lml.exe cannot run generated scripts itself, so it needs a real Python.
+        if getattr(sys, "frozen", False):
+            interpreter = os.environ.get("LML_PYTHON") or shutil.which("python3") or shutil.which("python")
+            if not interpreter:
+                raise RuntimeError(
+                    "No Python interpreter found to run generated scripts. "
+                    "Install Python or set LML_PYTHON."
+                )
+            return interpreter
+        return sys.executable
 
     def _write_json(self, path, payload):
         with open(path, "w", encoding="utf-8") as stream:
@@ -303,21 +368,28 @@ class LMLPipeline:
         })
         output_tail = []
         process = subprocess.Popen(
-            [sys.executable, str(script_path)],
+            [self._script_python(), str(script_path)],
             cwd=stage_dir,
             env=env,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             bufsize=1,
         )
         assert process.stdout is not None
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            output_tail.append(line.rstrip())
-            if len(output_tail) > 100:
-                output_tail.pop(0)
-        return_code = process.wait()
+        try:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                output_tail.append(line.rstrip())
+                if len(output_tail) > 100:
+                    output_tail.pop(0)
+            return_code = process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
         if return_code != 0:
             tail = "\n".join(output_tail)[-8000:]
             raise RuntimeError(
@@ -593,9 +665,11 @@ class LMLPipeline:
             generator.unload_model()
             print("[i] Verifier approved training code. Starting training stage...")
             self._run_generated_script(code_dir / "generated_training.py", str(work_dir))
-            if not training_output_dir.is_dir():
+            if not (training_output_dir / "config.json").is_file():
                 raise RuntimeError(
-                    f"Training script completed but final model directory was not created: {training_output_dir}"
+                    "Training script completed but no final model was saved "
+                    f"(missing config.json in {training_output_dir}). Trainer checkpoints alone "
+                    "do not count; check code/generated_training.py and its output."
                 )
             print(f"[i] Pipeline completed. Artifacts saved under: {self.save_dir}")
         finally:

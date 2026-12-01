@@ -78,6 +78,8 @@ def main(argv=None):
     if args.command == "help":
         print_custom_help()
         return 0
+    if args.command is not None:
+        parser.error(f"unknown command: {args.command} (did you mean 'lml help'?)")
 
     required = {
         "--dataset": args.dataset,

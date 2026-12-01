@@ -16,22 +16,54 @@ class Logger:
             stream.write(f"[{timestamp}] {message}\n")
 
 
+_CODE_FENCE = re.compile(r"```[ \t]*([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
+_UNCLOSED_PYTHON_FENCE = re.compile(
+    r"```[ \t]*(?:python3?|py)?[ \t]*\r?\n(.*)\Z", re.DOTALL | re.IGNORECASE
+)
+_PYTHON_FENCE_LANGS = {"python", "python3", "py"}
+
+
 def extract_code(text):
-    # Remove common Markdown code fences from model-generated Python.
-    match = re.search(r"```(?:python)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
-    return match.group(1).strip() if match else text.strip()
+    # Prefer a python-labelled fence, then an unlabelled one. A response cut off
+    # by the token limit has an opening fence but no closing one.
+    blocks = _CODE_FENCE.findall(text)
+    for lang, body in blocks:
+        if lang.lower() in _PYTHON_FENCE_LANGS:
+            return body.strip()
+    for lang, body in blocks:
+        if not lang:
+            return body.strip()
+    if not blocks:
+        unclosed = _UNCLOSED_PYTHON_FENCE.search(text)
+        if unclosed:
+            return unclosed.group(1).strip()
+    return text.strip()
+
+
+def truncate_for_prompt(value, max_chars=500, max_items=20):
+    # Shrink long strings and lists so sample rows cannot overflow a model's context.
+    if isinstance(value, str):
+        if len(value) <= max_chars:
+            return value
+        return value[:max_chars] + f"... [truncated {len(value) - max_chars} chars]"
+    if isinstance(value, list):
+        items = [truncate_for_prompt(item, max_chars, max_items) for item in value[:max_items]]
+        if len(value) > max_items:
+            items.append(f"... [{len(value) - max_items} more items]")
+        return items
+    if isinstance(value, dict):
+        return {key: truncate_for_prompt(item, max_chars, max_items) for key, item in value.items()}
+    return value
 
 
 def extract_json(text):
-    # Extract the first JSON object from a model response.
+    # Decode the first JSON object in a model response, ignoring any prose after it.
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
     start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
+    if start < 0:
         raise ValueError("The AI response did not contain a JSON object.")
-    result = json.loads(cleaned[start:end + 1])
+    result, _ = json.JSONDecoder().raw_decode(cleaned, start)
     if not isinstance(result, dict):
         raise ValueError("The AI response JSON must be an object.")
     return result
@@ -102,7 +134,7 @@ OS_SAFE_ATTRS = frozenset({
 })
 
 # Fully qualified callables that load pickles / arbitrary code.
-FORBIDDEN_DOTTED_CALLS = frozenset({"torch.load", "torch.jit.load"})
+FORBIDDEN_DOTTED_CALLS = frozenset({"torch.load", "torch.jit.load", "torch.serialization.load"})
 
 # "{0.__class__.__init__.__globals__}" style str.format attribute traversal.
 _FORMAT_TRAVERSAL = re.compile(r"\{[^{}]*[.\[][^{}]*__")
@@ -149,7 +181,8 @@ def validate_generated_python(code, allowed_imports):
         for child in ast.iter_child_nodes(parent):
             parents[child] = parent
 
-    # Pass 1: imports. Track which local names are bound to which top-level module.
+    # Pass 1: imports. Track the fully qualified name each local name is bound to,
+    # so `from torch import load as l` is still seen as `torch.load`.
     aliases = {}
     os_aliases = set()
 
@@ -165,7 +198,7 @@ def validate_generated_python(code, allowed_imports):
                 top = alias.name.split(".")[0]
                 check_module(node, top)
                 bound = alias.asname or top
-                aliases[bound] = top
+                aliases[bound] = alias.name if alias.asname else top
                 if top == "os":
                     if alias.asname is None or alias.name == "os":
                         os_aliases.add(bound)
@@ -180,7 +213,7 @@ def validate_generated_python(code, allowed_imports):
                 if alias.name == "*":
                     flag(node, "star imports are not allowed")
                     continue
-                aliases[alias.asname or alias.name] = top
+                aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
                 if module == "os" and alias.name not in OS_SAFE_ATTRS:
                     flag(node, f"'from os import {alias.name}' is not allowed")
                 if alias.name in FORBIDDEN_ATTRS or alias.name in FORBIDDEN_NAMES:

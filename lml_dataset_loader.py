@@ -14,7 +14,8 @@ class DatasetLoader:
         data = []
         try:
             # Ignore invalid UTF-8 byte sequences while preserving JSON errors for review.
-            with open(self.file_path, "r", encoding="utf-8", errors="ignore") as stream:
+            # utf-8-sig also accepts files saved with a BOM (e.g. by Windows Notepad).
+            with open(self.file_path, "r", encoding="utf-8-sig", errors="ignore") as stream:
                 for line_number, line in enumerate(stream, start=1):
                     if not line.strip():
                         continue
@@ -39,7 +40,9 @@ class DatasetLoader:
 def remove_replacement_characters(value):
     # Remove Unicode replacement characters from strings, including nested JSON values.
     if isinstance(value, str):
-        return value.replace("\ufffd", "")
+        # JSON escapes such as "\ud800" decode to lone surrogates, which cannot be
+        # written as UTF-8; the encode/decode round trip drops them.
+        return value.replace("\ufffd", "").encode("utf-8", errors="ignore").decode("utf-8")
     if isinstance(value, list):
         return [remove_replacement_characters(item) for item in value]
     if isinstance(value, dict):
