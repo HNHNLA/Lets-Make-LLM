@@ -54,8 +54,8 @@ def analyze_dataset(dataset_path, raw_data, device):
 
 
 def print_custom_help():
-    print("Usage (--logging is optional):")
-    print("  lml --dataset <path> --ftllm <path> --verifier-llm <path> --save_dir <path> --max-length <tokens> --logging <path>")
+    print("Usage (--verifier-llm and --logging are optional):")
+    print("  lml --dataset <path> --ftllm <path> --save_dir <path> --max-length <tokens> [--verifier-llm <path>] [--logging <path>]")
     print("  lml --version")
     print("  lml help")
 
@@ -63,12 +63,17 @@ def print_custom_help():
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="lml",
-        description="LML alpha: AI-generated tokenizer and training pipeline with separate AI review.",
+        description="LML alpha: AI-generated tokenizer and training pipeline with optional AI review.",
     )
     parser.add_argument("--version", action="version", version=f"LML {VERSION}")
     parser.add_argument("--dataset", type=str, help="Path to the JSONL training dataset")
     parser.add_argument("--ftllm", type=str, help="Path to the local generator/factory model")
-    parser.add_argument("--verifier-llm", type=str, help="Path to a separate local code-review model")
+    parser.add_argument(
+        "--verifier-llm",
+        type=str,
+        default=None,
+        help="Optional local code-review model. If omitted, only the AST safety check is used.",
+    )
     parser.add_argument("--save_dir", type=str, help="Directory for generated artifacts and the trained model")
     parser.add_argument("--max-length", type=int, help="Maximum token sequence length")
     parser.add_argument("--logging", type=str, default=None, help="Directory path to save logs")
@@ -84,7 +89,6 @@ def main(argv=None):
     required = {
         "--dataset": args.dataset,
         "--ftllm": args.ftllm,
-        "--verifier-llm": args.verifier_llm,
         "--save_dir": args.save_dir,
         "--max-length": args.max_length,
     }
@@ -99,13 +103,18 @@ def main(argv=None):
         parser.error(f"dataset file does not exist: {args.dataset}")
     if not os.path.isdir(args.ftllm):
         parser.error(f"generator model path must be a local directory: {args.ftllm}")
-    if not os.path.isdir(args.verifier_llm):
-        parser.error(f"verifier model path must be a local directory: {args.verifier_llm}")
-    for label, path in (("--ftllm", args.ftllm), ("--verifier-llm", args.verifier_llm)):
-        if not (Path(path) / "config.json").is_file():
+    if not (Path(args.ftllm) / "config.json").is_file():
+        parser.error(
+            f"--ftllm does not look like a Hugging Face model directory "
+            f"(missing config.json): {args.ftllm}"
+        )
+    if args.verifier_llm is not None:
+        if not os.path.isdir(args.verifier_llm):
+            parser.error(f"verifier model path must be a local directory: {args.verifier_llm}")
+        if not (Path(args.verifier_llm) / "config.json").is_file():
             parser.error(
-                f"{label} does not look like a Hugging Face model directory "
-                f"(missing config.json): {path}"
+                f"--verifier-llm does not look like a Hugging Face model directory "
+                f"(missing config.json): {args.verifier_llm}"
             )
     if os.path.isfile(args.save_dir):
         parser.error(f"--save_dir is a file, not a directory: {args.save_dir}")

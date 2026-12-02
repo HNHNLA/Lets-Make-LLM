@@ -99,6 +99,42 @@ class CoreHelperTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.core.LMLPipeline._script_python()
 
+    def test_generate_and_review_without_verifier_accepts_ast_clean_code(self):
+        import tempfile
+        from pathlib import Path
+
+        pipeline = self.core.LMLPipeline(
+            generator_path=".",
+            verifier_path=None,
+            dataset_path=__file__,
+            save_dir=".",
+            persona_content="persona",
+        )
+        generator = mock.Mock()
+        generator.model = object()
+        generator.generate.return_value = "```python\nimport json\nprint(json.dumps({'a': 1}))\n```"
+        generator.unload_model = mock.Mock()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code_path = Path(tmp) / "generated.py"
+            review_path = Path(tmp) / "review.json"
+            code, review = pipeline._generate_and_review(
+                generator=generator,
+                verifier=None,
+                code_prompt="write code",
+                system_prompt="sys",
+                task_description="task",
+                code_path=code_path,
+                review_path=review_path,
+                allowed_imports={"json"},
+                max_tokens=100,
+            )
+            self.assertIn("import json", code)
+            self.assertTrue(review["approved"])
+            self.assertFalse(review["verifier_used"])
+            self.assertTrue(code_path.is_file())
+            self.assertTrue(review_path.is_file())
+
 
 class VersionConsistencyTests(unittest.TestCase):
     def source_version(self):

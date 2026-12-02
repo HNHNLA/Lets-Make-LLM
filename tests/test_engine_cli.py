@@ -60,6 +60,22 @@ class EngineCliValidationTests(unittest.TestCase):
             lml_engine.main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
 
+    def test_verifier_llm_is_optional_at_cli(self):
+        # Omitting --verifier-llm must pass argument validation. This environment
+        # has no torch, so the run then exits 1 after CLI checks succeed.
+        argv = [
+            "--dataset", str(self.dataset),
+            "--ftllm", str(self.model),
+            "--save_dir", str(self.save),
+            "--max-length", "64",
+        ]
+        code = lml_engine.main(argv)
+        self.assertEqual(code, 1)
+
+    def test_invalid_verifier_still_rejected(self):
+        missing = self.root / "missing_verifier"
+        self.assert_cli_error(self.base_argv(**{"--verifier-llm": str(missing)}))
+
 
 if __name__ == "__main__":
     unittest.main()

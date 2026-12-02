@@ -189,7 +189,7 @@ class LMLPipeline:
         persona_path=None,
     ):
         self.generator_path = os.path.abspath(generator_path)
-        self.verifier_path = os.path.abspath(verifier_path)
+        self.verifier_path = os.path.abspath(verifier_path) if verifier_path else None
         self.dataset_path = os.path.abspath(dataset_path)
         self.save_dir = os.path.abspath(save_dir)
         self.max_length = max_length
@@ -491,13 +491,28 @@ class LMLPipeline:
                         "summary": "Generated code did not pass the static validation policy.",
                     }
                 else:
-                    verifier.load_model()
-                    try:
-                        review = verifier.verify_code(
-                            code, task_description, output_dir=output_dir
+                    if verifier is None:
+                        review = {
+                            "approved": True,
+                            "issues": [],
+                            "summary": (
+                                "AST safety check passed. No verifier LLM was configured; "
+                                "AI cross-review was skipped."
+                            ),
+                            "verifier_used": False,
+                        }
+                        print(
+                            f"[i] No --verifier-llm; accepting {code_path.name} after AST check only."
                         )
-                    finally:
-                        verifier.unload_model()
+                    else:
+                        verifier.load_model()
+                        try:
+                            review = verifier.verify_code(
+                                code, task_description, output_dir=output_dir
+                            )
+                        finally:
+                            verifier.unload_model()
+                        review["verifier_used"] = True
 
             self._write_json(review_path, review)
             if review.get("approved") is True:
@@ -565,7 +580,13 @@ class LMLPipeline:
         self._write_json(report_path, report)
 
         generator = LMLCore(self.generator_path, role="generator")
-        verifier = LMLCore(self.verifier_path, role="verifier")
+        verifier = (
+            LMLCore(self.verifier_path, role="verifier")
+            if self.verifier_path
+            else None
+        )
+        if verifier is None:
+            print("[i] Running without --verifier-llm; only the AST safety check will review code.")
         try:
             generator.load_model()
             # Ask the generator to apply the persona and return a machine-readable plan.
@@ -731,4 +752,5 @@ class LMLPipeline:
             print(f"[i] Pipeline completed. Artifacts saved under: {self.save_dir}")
         finally:
             generator.unload_model()
-            verifier.unload_model()
+            if verifier is not None:
+                verifier.unload_model()
