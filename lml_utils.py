@@ -86,16 +86,18 @@ HARD_BLOCKED_MODULES = frozenset({
     "pickle", "marshal", "multiprocessing", "signal", "pty", "runpy", "code",
     "codeop", "urllib", "http", "ftplib", "smtplib", "telnetlib", "requests",
     "httpx", "aiohttp", "webbrowser", "asyncio", "pip", "setuptools",
+    # Extra interpreter / OS escape hatches.
+    "posix", "nt", "_posixsubprocess", "site", "sysconfig", "resource",
+    "fcntl", "pwd", "grp", "spwd", "syslog", "gc", "inspect",
+    "commands", "popen2", "antigravity",
 })
 
 # Builtins that may not be referenced at all (not just called).
 FORBIDDEN_NAMES = frozenset({
     "eval", "exec", "compile", "__import__", "breakpoint", "globals", "locals",
-    "vars", "input", "__builtins__",
+    "vars", "input", "__builtins__", "getattr", "setattr", "delattr",
+    "exit", "quit", "help", "copyright", "credits", "license", "memoryview",
 })
-
-# Dynamic attribute access is only allowed with a constant, safe attribute name.
-DYNAMIC_ATTR_FUNCS = frozenset({"getattr", "setattr", "delattr"})
 
 # Attribute names rejected on ANY object (we cannot infer types statically).
 # Note: "remove" also rejects list.remove(); acceptable for generated scripts.
@@ -112,15 +114,17 @@ FORBIDDEN_ATTRS = frozenset({
     # modules reachable as attributes of allowed libraries (escape hatches)
     "os", "sys", "subprocess", "builtins", "importlib", "shutil", "socket",
     "ctypes", "pickle", "marshal", "multiprocessing", "cpp_extension", "hub",
+    "package", "distributed",
     # network / remote uploads
     "push_to_hub", "hf_hub_download", "snapshot_download", "upload_file",
     "upload_folder", "create_repo", "login",
 })
 
 # Dunder attributes that are harmless; every other dunder access is rejected.
+# Explicit __setitem__/__delitem__ is rejected; normal `d[k] = v` still works.
 SAFE_DUNDER_ATTRS = frozenset({
     "__init__", "__name__", "__file__", "__class__", "__len__", "__getitem__",
-    "__setitem__", "__call__", "__enter__", "__exit__", "__iter__", "__next__",
+    "__call__", "__enter__", "__exit__", "__iter__", "__next__",
     "__post_init__", "__doc__", "__version__", "__str__", "__repr__", "__eq__",
     "__hash__",
 })
@@ -133,8 +137,22 @@ OS_SAFE_ATTRS = frozenset({
     "R_OK", "W_OK", "X_OK", "F_OK", "PathLike",
 })
 
-# Fully qualified callables that load pickles / arbitrary code.
-FORBIDDEN_DOTTED_CALLS = frozenset({"torch.load", "torch.jit.load", "torch.serialization.load"})
+# os.environ may be read, but not mutated (env changes affect the process and children).
+ENVIRON_MUTATORS = frozenset({
+    "clear", "update", "pop", "popitem", "setdefault", "copy",
+    "__setitem__", "__delitem__",
+})
+
+# Fully qualified callables / attributes that load pickles or pull remote code.
+FORBIDDEN_DOTTED_NAMES = frozenset({
+    "torch.load",
+    "torch.jit.load",
+    "torch.serialization.load",
+    "torch.hub.load",
+    "torch.utils.cpp_extension.load",
+    "torch.utils.cpp_extension.load_inline",
+    "torch.package.PackageImporter",
+})
 
 # "{0.__class__.__init__.__globals__}" style str.format attribute traversal.
 _FORMAT_TRAVERSAL = re.compile(r"\{[^{}]*[.\[][^{}]*__")
@@ -155,6 +173,19 @@ def _is_unsafe_dunder(name):
 def _is_truthy_or_dynamic(node):
     # True unless the keyword value is the literal constant False/None.
     return not (isinstance(node, ast.Constant) and node.value in (False, None))
+
+
+def _module_parts_forbidden(module):
+    # Only nested segments use FORBIDDEN_ATTRS: the top name "os" is a normal allowed
+    # import, but "torch.hub" / "torch.utils.cpp_extension" must still be rejected.
+    parts = module.split(".")
+    bad = []
+    for index, part in enumerate(parts):
+        if part in HARD_BLOCKED_MODULES:
+            bad.append(part)
+        elif index > 0 and part in FORBIDDEN_ATTRS:
+            bad.append(part)
+    return bad
 
 
 def validate_generated_python(code, allowed_imports):
@@ -185,6 +216,7 @@ def validate_generated_python(code, allowed_imports):
     # so `from torch import load as l` is still seen as `torch.load`.
     aliases = {}
     os_aliases = set()
+    environ_aliases = set()
 
     def check_module(node, top):
         if top in HARD_BLOCKED_MODULES:
@@ -197,11 +229,14 @@ def validate_generated_python(code, allowed_imports):
             for alias in node.names:
                 top = alias.name.split(".")[0]
                 check_module(node, top)
+                for part in _module_parts_forbidden(alias.name):
+                    flag(node, f"import of '{alias.name}' is not allowed ({part})")
                 bound = alias.asname or top
                 aliases[bound] = alias.name if alias.asname else top
-                if top == "os":
-                    if alias.asname is None or alias.name == "os":
-                        os_aliases.add(bound)
+                # `import os` / bare `import os.path` bind the name `os`.
+                # `import os.path as osp` does not put osp in os_aliases.
+                if alias.name == "os" or (alias.name.startswith("os.") and alias.asname is None):
+                    os_aliases.add(bound)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 flag(node, "relative imports are not allowed")
@@ -209,15 +244,20 @@ def validate_generated_python(code, allowed_imports):
             module = node.module or ""
             top = module.split(".")[0]
             check_module(node, top)
+            for part in _module_parts_forbidden(module):
+                flag(node, f"import from '{module}' is not allowed ({part})")
             for alias in node.names:
                 if alias.name == "*":
                     flag(node, "star imports are not allowed")
                     continue
-                aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
+                full_name = f"{module}.{alias.name}" if module else alias.name
+                aliases[alias.asname or alias.name] = full_name
+                if full_name in FORBIDDEN_DOTTED_NAMES or alias.name in FORBIDDEN_ATTRS or alias.name in FORBIDDEN_NAMES:
+                    flag(node, f"importing '{full_name}' is not allowed")
                 if module == "os" and alias.name not in OS_SAFE_ATTRS:
                     flag(node, f"'from os import {alias.name}' is not allowed")
-                if alias.name in FORBIDDEN_ATTRS or alias.name in FORBIDDEN_NAMES:
-                    flag(node, f"importing '{alias.name}' is not allowed")
+                if module == "os" and alias.name == "environ":
+                    environ_aliases.add(alias.asname or alias.name)
 
     def dotted_name(node):
         parts = []
@@ -229,15 +269,20 @@ def validate_generated_python(code, allowed_imports):
             return ".".join(reversed(parts))
         return None
 
+    def is_environ_node(node):
+        if isinstance(node, ast.Name) and node.id in environ_aliases:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "environ":
+            if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
+                return True
+        return False
+
     # Pass 2: names, attributes, calls, string constants.
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
             if node.id in FORBIDDEN_NAMES:
                 flag(node, f"use of '{node.id}' is not allowed")
             parent = parents.get(node)
-            if node.id in DYNAMIC_ATTR_FUNCS:
-                if not (isinstance(parent, ast.Call) and parent.func is node):
-                    flag(node, f"'{node.id}' may only be called directly")
             if node.id in os_aliases and isinstance(node.ctx, ast.Load):
                 if not (isinstance(parent, ast.Attribute) and parent.value is node):
                     flag(node, "the 'os' module may only be used via attribute access")
@@ -253,19 +298,37 @@ def validate_generated_python(code, allowed_imports):
                 and node.attr not in OS_SAFE_ATTRS
             ):
                 flag(node, f"'os.{node.attr}' is not allowed")
+            full = dotted_name(node)
+            if full in FORBIDDEN_DOTTED_NAMES:
+                flag(node, f"use of '{full}' is not allowed")
+            if is_environ_node(node.value) and node.attr in ENVIRON_MUTATORS:
+                flag(node, "os.environ may be read but not mutated")
+
+        elif isinstance(node, ast.Subscript):
+            if is_environ_node(node.value) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                flag(node, "os.environ may be read but not mutated")
 
         elif isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_ATTR_FUNCS:
-                target = node.args[1] if len(node.args) >= 2 else None
-                if not (isinstance(target, ast.Constant) and isinstance(target.value, str)):
-                    flag(node, f"{node.func.id}() requires a constant attribute name")
-                elif target.value in FORBIDDEN_ATTRS or _is_unsafe_dunder(target.value):
-                    flag(node, f"{node.func.id}() on '{target.value}' is not allowed")
-            if dotted_name(node.func) in FORBIDDEN_DOTTED_CALLS:
-                flag(node, f"call to '{dotted_name(node.func)}' is not allowed")
+            # Ban **kwargs: trust_remote_code=True can be hidden inside a dict splat.
             for keyword in node.keywords:
-                if keyword.arg in {"trust_remote_code", "push_to_hub"} and _is_truthy_or_dynamic(keyword.value):
+                if keyword.arg is None:
+                    flag(node, "star-kwargs (**) are not allowed")
+                elif keyword.arg in {"trust_remote_code", "push_to_hub"} and _is_truthy_or_dynamic(keyword.value):
                     flag(node, f"keyword '{keyword.arg}' must be the literal False")
+
+            full = dotted_name(node.func)
+            if full in FORBIDDEN_DOTTED_NAMES:
+                flag(node, f"call to '{full}' is not allowed")
+
+            # pathlib.Path.replace(target) takes one argument; str.replace needs two.
+            # Generated training code may use str.replace, so only the one-arg form is blocked.
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "replace"
+                and len(node.args) == 1
+                and not node.keywords
+            ):
+                flag(node, "one-argument .replace() (pathlib filesystem replace) is not allowed")
 
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if _FORMAT_TRAVERSAL.search(node.value):

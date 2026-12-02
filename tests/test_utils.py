@@ -47,21 +47,54 @@ class ValidateGeneratedPythonTests(unittest.TestCase):
             "exec('1')",
             "__import__('os')",
             "().__class__.__bases__",
-            "getattr(object, name)",
+            "getattr(object, '__class__')",
+            "setattr(object, 'x', 1)",
+            "delattr(object, 'x')",
+            "exit()",
+            "quit()",
+            "memoryview(b'ab')",
         ):
             with self.subTest(code=code):
                 self.assertTrue(violations(code))
 
     def test_os_is_restricted_to_safe_members(self):
         self.assertFalse(violations("import os\nos.makedirs('x', exist_ok=True)"))
+        self.assertFalse(violations("import os\nos.path.join('a', 'b')"))
+        self.assertFalse(violations("import os.path as osp\nosp.join('a', 'b')"))
         self.assertTrue(violations("import os\nos.system('ls')"))
         self.assertTrue(violations("import os as o\no.environ_clear()"))
         self.assertTrue(violations("from os import system"))
+
+    def test_os_environ_is_read_only(self):
+        self.assertFalse(violations("import os\nv = os.environ.get('PATH')\nw = os.environ['PATH']"))
+        self.assertFalse(violations("from os import getenv\ngetenv('PATH')"))
+        for code in (
+            "import os\nos.environ['A'] = 'B'",
+            "import os\ndel os.environ['PATH']",
+            "import os\nos.environ.clear()",
+            "import os\nos.environ.update({'A': 'B'})",
+            "import os\nos.environ.pop('PATH')",
+            "import os\nos.environ.__setitem__('A', 'B')",
+            "from os import environ\nenviron['A'] = 'B'",
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(violations(code), code)
 
     def test_trust_remote_code_must_be_literal_false(self):
         self.assertFalse(violations("from transformers import AutoModel\nAutoModel.from_pretrained('p', trust_remote_code=False)"))
         self.assertTrue(violations("from transformers import AutoModel\nAutoModel.from_pretrained('p', trust_remote_code=True)"))
         self.assertTrue(violations("from transformers import AutoModel\nAutoModel.from_pretrained('p', trust_remote_code=flag)"))
+
+    def test_star_kwargs_are_rejected(self):
+        self.assertTrue(violations(
+            "from transformers import AutoModel\n"
+            "AutoModel.from_pretrained('p', **{'trust_remote_code': True})"
+        ))
+        self.assertTrue(violations(
+            "from transformers import AutoModel\n"
+            "k = {'trust_remote_code': True}\n"
+            "AutoModel.from_pretrained('p', **k)"
+        ))
 
     def test_torch_load_is_rejected_however_it_is_imported(self):
         for code in (
@@ -73,9 +106,17 @@ class ValidateGeneratedPythonTests(unittest.TestCase):
             "from torch.jit import load\nload('x')",
             "import torch.serialization as s\ns.load('x')",
             "import torch\ntorch.serialization.load('x')",
+            "import torch\nf = torch.load\nf('x')",
+            "from torch.hub import load\nload('x', 'y')",
+            "from torch.utils.cpp_extension import load",
+            "from torch.utils.cpp_extension import load_inline",
         ):
             with self.subTest(code=code):
                 self.assertTrue(violations(code), code)
+
+    def test_path_replace_rejected_but_str_replace_allowed(self):
+        self.assertTrue(violations("from pathlib import Path\nPath('a').replace('b')"))
+        self.assertFalse(violations("text = 'ab'\ntext = text.replace('a', 'x')"))
 
     def test_other_torch_calls_still_allowed(self):
         self.assertFalse(violations("from torch import tensor\ntensor([1])"))
