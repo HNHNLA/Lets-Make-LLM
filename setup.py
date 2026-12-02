@@ -27,6 +27,8 @@ setup(
         "datasets",
         "accelerate",
         "tokenizers",
+        "peft",
+        "galore-torch",
     ],
     entry_points={
         "console_scripts": ["lml=lml_engine:main"],

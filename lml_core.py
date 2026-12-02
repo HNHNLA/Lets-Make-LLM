@@ -294,8 +294,10 @@ class LMLPipeline:
             "the loaded base model."
         )
 
-        choices = {"1": "auto", "2": "fp32", "3": "fp16", "4": "bf16"}
-        default = "3" if hardware["device"] == "cuda" else "1"
+        precision_choices = lml_config.PRECISION_CHOICES
+        method_choices = lml_config.TRAINING_METHOD_CHOICES
+        precision_default = lml_config.default_precision_choice(hardware["device"])
+        method_default = "1"  # full
         if sys.stdin is not None and sys.stdin.isatty():
             def parse_size(answer):
                 if not answer:
@@ -312,9 +314,15 @@ class LMLPipeline:
                 return value
 
             def parse_precision(answer):
-                answer = answer or default
-                if answer not in choices:
+                answer = answer or precision_default
+                if answer not in precision_choices:
                     raise ValueError("Precision must be selected from 1, 2, 3, or 4.")
+                return answer
+
+            def parse_method(answer):
+                answer = answer or method_default
+                if answer not in method_choices:
+                    raise ValueError("Training method must be selected from 1, 2, or 3.")
                 return answer
 
             target_size = self._ask_until_valid(
@@ -325,25 +333,37 @@ class LMLPipeline:
             print("  2) fp32  - full precision")
             print("  3) fp16  - half precision")
             print("  4) bf16  - bfloat16 (requires hardware support)")
-            selected = self._ask_until_valid(
-                f"Precision [1-4, Enter = {default}]: ", parse_precision
+            selected_precision = self._ask_until_valid(
+                f"Precision [1-4, Enter = {precision_default}]: ", parse_precision
+            )
+            print("\nSelect training method:")
+            print("  1) full   - standard full-parameter Trainer fine-tuning")
+            print("  2) galore - GaLore (low-rank gradient projection; needs galore-torch)")
+            print("  3) relora - ReLoRA (periodic LoRA merge/reset; needs peft)")
+            selected_method = self._ask_until_valid(
+                f"Method [1-3, Enter = {method_default}]: ", parse_method
             )
         else:
-            # Non-interactive runs use the FTLLM size suggestion and safe automatic precision.
+            # Non-interactive runs use the FTLLM size suggestion, auto precision, and full FT.
             target_size = float(suggested)
-            selected = "1"
+            selected_precision = "1"
+            selected_method = method_default
             print(
                 "[i] No interactive TTY detected; using FTLLM's suggested target size "
-                f"({target_size:g}B) and automatic precision."
+                f"({target_size:g}B), automatic precision, and full fine-tuning."
             )
 
         settings = {
             "target_parameters_b": target_size,
-            "precision": choices[selected],
+            "precision": precision_choices[selected_precision],
+            "training_method": method_choices[selected_method],
             "hardware": hardware,
             "ftllm_recommendation": recommendation,
         }
-        print(f"[i] Selected target: {target_size:g}B | precision: {choices[selected]}")
+        print(
+            f"[i] Selected target: {target_size:g}B | precision: {settings['precision']} "
+            f"| method: {settings['training_method']}"
+        )
         return settings
 
     @staticmethod
@@ -630,6 +650,10 @@ class LMLPipeline:
 
             generator.load_model()
             training_output_dir = checkpoint_dir / "final_model"
+            training_method = training_settings.get(
+                "training_method", lml_config.DEFAULT_TRAINING_METHOD
+            )
+            method_instructions = lml_config.training_method_instructions(training_method)
             training_prompt = (
                 "Write a complete Python training script for causal language-model fine-tuning using "
                 "Hugging Face Transformers Trainer. Read the cleaned JSONL at DATASET_PATH. Load the "
@@ -654,7 +678,9 @@ class LMLPipeline:
                 "conservatively and never enable unsupported precision. The requested target model size is "
                 f"{training_settings['target_parameters_b']:g}B, but MODEL_PATH is an existing base model: "
                 "do not claim this changes its parameter count or rebuilds its architecture. "
-                "Report any mismatch between requested and loaded model size. Do not download anything, "
+                "Report any mismatch between requested and loaded model size. "
+                f"{method_instructions} "
+                "Do not download anything, "
                 "use network access, subprocesses, or write outside OUTPUT_DIR. Define DATASET_PATH, "
                 "MODEL_PATH, TOKENIZER_PATH, OUTPUT_DIR, and MAX_LENGTH with exactly these values: "
                 f"DATASET_PATH={str(cleaned_dataset_path)!r}, MODEL_PATH={self.generator_path!r}, "
@@ -673,21 +699,24 @@ class LMLPipeline:
                 code_prompt=training_prompt,
                 system_prompt=self._generator_system_prompt(
                     "For code-generation requests, output complete executable Python code only. "
-                    "Ensure the tokenizer and output paths exactly match the supplied constants."
+                    "Ensure the tokenizer and output paths exactly match the supplied constants. "
+                    "Follow the selected training_method recipe exactly."
                 ),
                 task_description=(
                     "Fine-tune the local causal language model on the cleaned JSONL dataset using the "
-                    "generated tokenizer. Before training, verify tokenizer vocabulary size against the "
+                    f"generated tokenizer and training method '{training_method}'. Before training, verify "
+                    "tokenizer vocabulary size against the "
                     "model input embeddings and resize embeddings when required and supported. The exact "
                     f"final model/checkpoint OUTPUT_DIR is {str(training_output_dir)}. Save final weights "
                     "and Trainer checkpoints there, "
                     "without network access or writes outside that directory. Load model weights in "
-                    "fp32 and use Trainer mixed precision for the selected precision."
+                    "fp32 and use Trainer mixed precision for the selected precision. "
+                    f"{method_instructions}"
                 ),
                 code_path=code_dir / "generated_training.py",
                 review_path=review_dir / "training_review.json",
-                allowed_imports={"json", "os", "pathlib", "torch", "datasets", "transformers", "tokenizers"},
-                max_tokens=3000,
+                allowed_imports=lml_config.training_allowed_imports(training_method),
+                max_tokens=3200,
                 output_dir=training_output_dir,
             )
             generator.unload_model()
