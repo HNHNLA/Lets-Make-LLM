@@ -1,7 +1,4 @@
-"""Tests for lml_config / lml_core that run without torch or transformers installed.
-
-torch and transformers are replaced by small stand-ins so only LML's own logic is tested.
-"""
+"""Config / core helper tests (stubbed torch)."""
 import builtins
 import importlib
 import re

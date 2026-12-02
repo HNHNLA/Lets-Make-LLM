@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Build an Architecture: all .deb from the project root (run: bash build_deb.sh).
-# "all" means the package is CPU-architecture independent (amd64, arm64, ...):
-# it ships pure Python and a /usr/bin/lml launcher.
+# Build Architecture: all .deb
 set -euo pipefail
 
 PKG="lml"
-# Single source of truth is lml_version.py; Debian marks pre-releases with "~".
+# Version from lml_version.py (- -> ~)
 SRC_VERSION=$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' lml_version.py 2>/dev/null || true)
 [ -n "$SRC_VERSION" ] || { echo "could not read VERSION from lml_version.py (run this from the project root)" >&2; exit 1; }
 VERSION=$(printf '%s' "$SRC_VERSION" | tr '-' '~')
@@ -15,7 +13,7 @@ DEB="build/${PKG}_${VERSION}_all.deb"
 
 FILES="lml_core.py lml_engine.py lml_config.py lml_dataset_loader.py lml_utils.py lml_version.py lml_persona.md"
 
-# Fail early if a source file is missing
+# Require source files
 for f in $FILES; do
   [ -f "$f" ] || { echo "missing file: $f (run this from the project root)" >&2; exit 1; }
 done
@@ -23,12 +21,12 @@ done
 rm -rf "$ROOT" "$DEB"
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin"
 
-# Application files (the persona must sit beside lml_engine.py)
+# Install app files
 for f in $FILES; do
   install -Dm644 "$f" "$ROOT/usr/lib/lml/$f"
 done
 
-# Launcher: set LML_PYTHON to use a specific interpreter (e.g. a venv with torch)
+# /usr/bin/lml launcher
 cat > "$ROOT/usr/bin/lml" <<'LAUNCHER'
 #!/bin/sh
 exec "${LML_PYTHON:-python3}" /usr/lib/lml/lml_engine.py "$@"

@@ -7,7 +7,7 @@ import re
 class Logger:
     @staticmethod
     def log(message, log_dir="."):
-        # Create the log directory when it does not exist.
+        # Append to daily log file
         if os.path.isfile(log_dir):
             raise NotADirectoryError(f"logging path is a file, not a directory: {log_dir}")
         os.makedirs(log_dir, exist_ok=True)
@@ -28,8 +28,7 @@ _PYTHON_FENCE_LANGS = {"python", "python3", "py"}
 
 
 def extract_code(text):
-    # Prefer a python-labelled fence, then an unlabelled one. A response cut off
-    # by the token limit has an opening fence but no closing one.
+    # Prefer ```python; allow truncated fence
     blocks = _CODE_FENCE.findall(text)
     for lang, body in blocks:
         if lang.lower() in _PYTHON_FENCE_LANGS:
@@ -45,7 +44,7 @@ def extract_code(text):
 
 
 def truncate_for_prompt(value, max_chars=500, max_items=20):
-    # Shrink long strings and lists so sample rows cannot overflow a model's context.
+    # Cap long strings/lists for prompts
     if isinstance(value, str):
         if len(value) <= max_chars:
             return value
@@ -61,12 +60,12 @@ def truncate_for_prompt(value, max_chars=500, max_items=20):
 
 
 def _reject_nonfinite_json_constant(value):
-    # Python's json module accepts NaN/Infinity by default; reject them for engine data.
+    # Reject NaN/Infinity
     raise ValueError(f"JSON constant {value!r} is not allowed.")
 
 
 def extract_json(text):
-    # Decode the first JSON object in a model response, ignoring any prose after it.
+    # First JSON object only
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     start = cleaned.find("{")
@@ -81,7 +80,7 @@ def extract_json(text):
 
 
 def coerce_positive_number(value, name="value"):
-    # Accept ints/floats or numeric strings. Reject bools, NaN, and non-numeric junk.
+    # Number or numeric string
     if isinstance(value, bool):
         raise ValueError(f"{name} must be a number, not a boolean.")
     if isinstance(value, str):
@@ -108,58 +107,51 @@ def coerce_string_list(value):
 
 
 # ---------------------------------------------------------------------------
-# Generated-code validation
-#
-# This is an ALLOWLIST-first static check: anything not explicitly known to be
-# safe is rejected. It is still only a first filter, not a sandbox. Paths that
-# generated code writes to cannot be proven statically, so run the script in an
-# isolated environment (bwrap / container, no network) as the real boundary.
+# AST allowlist check (not a sandbox)
 # ---------------------------------------------------------------------------
 
 MAX_CODE_CHARS = 100_000
 
-# Never importable, even if the caller lists them in allowed_imports.
+# Always blocked imports
 HARD_BLOCKED_MODULES = frozenset({
     "subprocess", "socket", "shutil", "ctypes", "sys", "importlib", "builtins",
     "pickle", "marshal", "multiprocessing", "signal", "pty", "runpy", "code",
     "codeop", "urllib", "http", "ftplib", "smtplib", "telnetlib", "requests",
     "httpx", "aiohttp", "webbrowser", "asyncio", "pip", "setuptools",
-    # Extra interpreter / OS escape hatches.
+    # Extra escape hatches
     "posix", "nt", "_posixsubprocess", "site", "sysconfig", "resource",
     "fcntl", "pwd", "grp", "spwd", "syslog", "gc", "inspect",
     "commands", "popen2", "antigravity",
 })
 
-# Builtins that may not be referenced at all (not just called).
+# Forbidden builtins
 FORBIDDEN_NAMES = frozenset({
     "eval", "exec", "compile", "__import__", "breakpoint", "globals", "locals",
     "vars", "input", "__builtins__", "getattr", "setattr", "delattr",
     "exit", "quit", "help", "copyright", "credits", "license", "memoryview",
 })
 
-# Attribute names rejected on ANY object (we cannot infer types statically).
-# Note: "remove" also rejects list.remove(); acceptable for generated scripts.
+# Forbidden attrs (any object)
 FORBIDDEN_ATTRS = frozenset({
-    # process execution / replacement
+    # process exec
     "system", "popen", "startfile", "fork", "forkpty", "kill", "killpg",
     "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe",
     "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp",
     "spawnvpe", "posix_spawn", "posix_spawnp",
-    # destructive / permission-changing filesystem operations
+    # destructive FS
     "remove", "removedirs", "rmdir", "unlink", "rename", "renames", "rmtree",
     "chmod", "chown", "lchown", "chroot", "symlink", "link", "symlink_to",
     "hardlink_to",
-    # modules reachable as attributes of allowed libraries (escape hatches)
+    # module escape hatches
     "os", "sys", "subprocess", "builtins", "importlib", "shutil", "socket",
     "ctypes", "pickle", "marshal", "multiprocessing", "cpp_extension", "hub",
     "package", "distributed",
-    # network / remote uploads
+    # hub / network
     "push_to_hub", "hf_hub_download", "snapshot_download", "upload_file",
     "upload_folder", "create_repo", "login",
 })
 
-# Dunder attributes that are harmless; every other dunder access is rejected.
-# Explicit __setitem__/__delitem__ is rejected; normal `d[k] = v` still works.
+# Safe dunders only
 SAFE_DUNDER_ATTRS = frozenset({
     "__init__", "__name__", "__file__", "__class__", "__len__", "__getitem__",
     "__call__", "__enter__", "__exit__", "__iter__", "__next__",
@@ -167,7 +159,7 @@ SAFE_DUNDER_ATTRS = frozenset({
     "__hash__",
 })
 
-# `import os` is permitted only for these members (reading, mkdir, paths).
+# Allowed os.* members
 OS_SAFE_ATTRS = frozenset({
     "path", "makedirs", "mkdir", "listdir", "getcwd", "environ", "getenv", "sep",
     "linesep", "pathsep", "curdir", "pardir", "cpu_count", "fspath", "fsencode",
@@ -175,13 +167,13 @@ OS_SAFE_ATTRS = frozenset({
     "R_OK", "W_OK", "X_OK", "F_OK", "PathLike",
 })
 
-# os.environ may be read, but not mutated (env changes affect the process and children).
+# environ mutators (blocked)
 ENVIRON_MUTATORS = frozenset({
     "clear", "update", "pop", "popitem", "setdefault", "copy",
     "__setitem__", "__delitem__",
 })
 
-# Fully qualified callables / attributes that load pickles or pull remote code.
+# Forbidden dotted names
 FORBIDDEN_DOTTED_NAMES = frozenset({
     "torch.load",
     "torch.jit.load",
@@ -192,12 +184,12 @@ FORBIDDEN_DOTTED_NAMES = frozenset({
     "torch.package.PackageImporter",
 })
 
-# "{0.__class__.__init__.__globals__}" style str.format attribute traversal.
+# str.format escape pattern
 _FORMAT_TRAVERSAL = re.compile(r"\{[^{}]*[.\[][^{}]*__")
 
 
 class CodeValidationError(ValueError):
-    """Raised when generated code breaks policy. `.violations` lists every finding."""
+    """AST policy failure."""
 
     def __init__(self, violations):
         self.violations = list(violations)
@@ -209,13 +201,12 @@ def _is_unsafe_dunder(name):
 
 
 def _is_truthy_or_dynamic(node):
-    # True unless the keyword value is the literal constant False/None.
+    # Truthy / dynamic keyword value?
     return not (isinstance(node, ast.Constant) and node.value in (False, None))
 
 
 def _module_parts_forbidden(module):
-    # Only nested segments use FORBIDDEN_ATTRS: the top name "os" is a normal allowed
-    # import, but "torch.hub" / "torch.utils.cpp_extension" must still be rejected.
+    # Nested import path parts only
     parts = module.split(".")
     bad = []
     for index, part in enumerate(parts):
@@ -227,9 +218,7 @@ def _module_parts_forbidden(module):
 
 
 def validate_generated_python(code, allowed_imports):
-    # Syntax + allowlist policy checks before generated code is executed.
-    # Returns True when clean; otherwise raises CodeValidationError (a ValueError)
-    # listing every violation, which can be fed back to the generator for a retry.
+    # Parse + allowlist check
     if not isinstance(code, str) or not code.strip():
         raise CodeValidationError(["Generated code is empty."])
     if len(code) > MAX_CODE_CHARS:
@@ -250,8 +239,7 @@ def validate_generated_python(code, allowed_imports):
         for child in ast.iter_child_nodes(parent):
             parents[child] = parent
 
-    # Pass 1: imports. Track the fully qualified name each local name is bound to,
-    # so `from torch import load as l` is still seen as `torch.load`.
+    # Pass 1: imports / aliases
     aliases = {}
     os_aliases = set()
     environ_aliases = set()
@@ -271,8 +259,7 @@ def validate_generated_python(code, allowed_imports):
                     flag(node, f"import of '{alias.name}' is not allowed ({part})")
                 bound = alias.asname or top
                 aliases[bound] = alias.name if alias.asname else top
-                # `import os` / bare `import os.path` bind the name `os`.
-                # `import os.path as osp` does not put osp in os_aliases.
+                # Bind os module name
                 if alias.name == "os" or (alias.name.startswith("os.") and alias.asname is None):
                     os_aliases.add(bound)
         elif isinstance(node, ast.ImportFrom):
@@ -315,7 +302,7 @@ def validate_generated_python(code, allowed_imports):
                 return True
         return False
 
-    # Pass 2: names, attributes, calls, string constants.
+    # Pass 2: names / attrs / calls
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
             if node.id in FORBIDDEN_NAMES:
@@ -347,7 +334,7 @@ def validate_generated_python(code, allowed_imports):
                 flag(node, "os.environ may be read but not mutated")
 
         elif isinstance(node, ast.Call):
-            # Ban **kwargs: trust_remote_code=True can be hidden inside a dict splat.
+            # Ban **kwargs
             for keyword in node.keywords:
                 if keyword.arg is None:
                     flag(node, "star-kwargs (**) are not allowed")
@@ -358,8 +345,7 @@ def validate_generated_python(code, allowed_imports):
             if full in FORBIDDEN_DOTTED_NAMES:
                 flag(node, f"call to '{full}' is not allowed")
 
-            # pathlib.Path.replace(target) takes one argument; str.replace needs two.
-            # Generated training code may use str.replace, so only the one-arg form is blocked.
+            # Block Path.replace(one-arg); allow str.replace
             if (
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr == "replace"

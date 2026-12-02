@@ -61,8 +61,7 @@ class EngineCliValidationTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 0)
 
     def test_verifier_llm_is_optional_at_cli(self):
-        # Omitting --verifier-llm must pass argument validation. This environment
-        # has no torch, so the run then exits 1 after CLI checks succeed.
+        # No verifier: CLI ok, then fails without torch
         argv = [
             "--dataset", str(self.dataset),
             "--ftllm", str(self.model),

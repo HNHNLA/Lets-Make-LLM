@@ -1,4 +1,4 @@
-"""Tests for JSONL loading and text cleaning (no model / torch required)."""
+"""JSONL loader / cleanup tests."""
 
 import json
 import os
@@ -15,7 +15,7 @@ class DatasetLoaderTests(unittest.TestCase):
         self.dir = self._tmp.name
 
     def write_bytes(self, name, data):
-        # Write raw bytes so tests can inject BOM / invalid UTF-8 deliberately.
+        # Raw bytes fixture
         path = os.path.join(self.dir, name)
         with open(path, "wb") as stream:
             stream.write(data)
@@ -26,7 +26,7 @@ class DatasetLoaderTests(unittest.TestCase):
         self.assertEqual(DatasetLoader(path).load_data(), [{"a": 1}, {"a": 2}])
 
     def test_utf8_bom_is_accepted(self):
-        # Windows editors often save UTF-8 with a BOM; utf-8-sig must strip it.
+        # Accept UTF-8 BOM
         path = self.write_bytes("bom.jsonl", b'\xef\xbb\xbf{"a": 1}\n')
         self.assertEqual(DatasetLoader(path).load_data(), [{"a": 1}])
 
@@ -58,9 +58,7 @@ class CleaningTests(unittest.TestCase):
         self.assertEqual(remove_replacement_characters(value), {"k": ["ab", {"n": "x"}], "n": 1})
 
     def test_lone_surrogates_do_not_break_writing(self):
-        # Not a Korean-dataset loader test. "한글" is only sample valid non-ASCII text:
-        # cleaning must drop lone surrogates (which cannot be UTF-8-encoded) while
-        # keeping legitimate Unicode such as Hangul unchanged.
+        # Drop surrogates; keep valid Unicode (e.g. Hangul)
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "sub", "clean.jsonl")
             write_cleaned_jsonl([{"a": "x\ud800y", "b": "한글"}], out)
@@ -68,7 +66,7 @@ class CleaningTests(unittest.TestCase):
                 self.assertEqual(json.loads(stream.readline()), {"a": "xy", "b": "한글"})
 
     def test_non_serializable_row_raises_clear_error(self):
-        # Sets are valid Python values but not JSON; fail with a row number.
+        # Non-JSON types -> clear error
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "bad.jsonl")
             with self.assertRaisesRegex(ValueError, "row 1"):

@@ -1,45 +1,37 @@
-"""Runtime device/dtype defaults and training-method recipes for code generation."""
+"""Device, dtype, and training-method settings."""
 
 import torch
 
-from lml_version import VERSION  # noqa: F401  (re-exported for compatibility)
+from lml_version import VERSION  # noqa: F401
 
 DEFAULT_MAX_LENGTH = 512
 
 
 def get_device():
-    # 1. NVIDIA (CUDA) and AMD (ROCm). PyTorch ROCm builds expose their GPUs through
-    # the torch.cuda API. Merely being a ROCm build is not enough: without a usable
-    # GPU, is_available() is False and we must not report "cuda".
+    # NVIDIA / AMD (ROCm uses torch.cuda)
     if torch.cuda.is_available():
         return "cuda"
 
-    # 2. Intel (XPU)
+    # Intel XPU
     if hasattr(torch, "xpu") and torch.xpu.is_available():
         return "xpu"
 
-    # 3. CPU fallback
+    # CPU
     return "cpu"
 
 
 DEVICE = get_device()
 
-# Precision policy. Keep these three concepts separate:
-# - INFERENCE_DTYPE: how LML loads the generator and verifier to *run* them.
-#   fp16 on CUDA/ROCm saves memory; other devices stay in fp32.
-# - TRAINING_WEIGHT_DTYPE_NAME: dtype the generated training script must load
-#   the base model in. Weights stay fp32 and Trainer mixed precision (fp16/bf16
-#   autocast) is applied on top, because fp16 weights break fp16 grad scaling.
-# - The user-selected training precision only controls Trainer autocast.
+# Inference load dtype vs training weight dtype (keep separate)
 INFERENCE_DTYPE = torch.float16 if DEVICE == "cuda" else torch.float32
 TRAINING_WEIGHT_DTYPE_NAME = "float32"
 
-# Interactive menus (keys are the terminal choices).
+# Menu choices
 PRECISION_CHOICES = {"1": "auto", "2": "fp32", "3": "fp16", "4": "bf16"}
 TRAINING_METHOD_CHOICES = {"1": "full", "2": "galore", "3": "relora"}
 DEFAULT_TRAINING_METHOD = "full"
 
-# Base imports always allowed in generated training scripts.
+# Imports allowed in generated training scripts
 TRAINING_BASE_IMPORTS = frozenset({
     "json", "os", "pathlib", "torch", "datasets", "transformers", "tokenizers",
 })
@@ -62,7 +54,7 @@ def training_allowed_imports(method):
 
 
 def training_method_instructions(method):
-    """Exact recipe text embedded in the FTLLM training-code prompt."""
+    """Prompt recipe for the selected training method."""
     method = (method or DEFAULT_TRAINING_METHOD).lower()
     if method == "full":
         return (

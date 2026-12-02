@@ -1,7 +1,4 @@
-"""Tests for GaLore / ReLoRA / full training-method helpers.
-
-torch/transformers are stubbed so these checks run without GPU packages installed.
-"""
+"""Training-method helper tests (stubbed torch)."""
 import importlib
 import sys
 import types
@@ -10,7 +7,7 @@ from unittest import mock
 
 
 def load_config(cuda=False):
-    # Minimal torch stand-in: only what lml_config imports at module load time.
+    # Fake torch for import
     torch = types.ModuleType("torch")
     torch.float16 = "float16"
     torch.float32 = "float32"

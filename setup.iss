@@ -1,6 +1,5 @@
-; Optional Inno Setup 6 wrapper around dist\lml\lml.exe.
-; Preferred Windows path for this release: build_windows_exe.bat (exe only).
-; Keep AppVersion in sync with VERSION in lml_version.py.
+; Optional installer around dist\lml\lml.exe (prefer build_windows_exe.bat)
+; Keep AppVersion in sync with lml_version.py
 
 #define AppName "LML"
 ; Keep in sync with VERSION in lml_version.py.

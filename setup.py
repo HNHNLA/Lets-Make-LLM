@@ -3,8 +3,7 @@ from pathlib import Path
 
 from setuptools import setup
 
-# Single source of truth is lml_version.py. It is parsed rather than imported so
-# that building or installing does not require torch to be present yet.
+# Read version without importing (torch may be missing)
 _version_source = Path(__file__).with_name("lml_version.py").read_text(encoding="utf-8")
 VERSION = re.search(r'^VERSION\s*=\s*"([^"]+)"', _version_source, re.MULTILINE).group(1)
 

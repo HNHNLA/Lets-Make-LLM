@@ -1,4 +1,4 @@
-"""CLI entry point for LML (`lml` / `python lml_engine.py`)."""
+"""LML CLI entry."""
 
 import argparse
 import os
@@ -8,10 +8,9 @@ from pathlib import Path
 from lml_version import VERSION
 
 def resolve_persona_path():
-    # Support source checkouts, editable installs, and the data-file install location.
+    # Find lml_persona.md
     candidates = []
-    # Frozen Windows exe (build_windows_exe.bat): persona sits beside lml.exe,
-    # not inside PyInstaller's temporary _MEIPASS extract directory.
+    # Frozen exe: persona next to lml.exe
     if getattr(sys, "frozen", False):
         candidates.append(Path(sys.executable).resolve().parent / "lml_persona.md")
 
@@ -27,7 +26,7 @@ def resolve_persona_path():
 
 
 def load_required_persona(parser):
-    # The persona is mandatory and must contain usable instructions.
+    # Load persona text
     persona_path = resolve_persona_path()
     if not persona_path.is_file():
         parser.error(f"required persona file does not exist: {persona_path}")
@@ -41,7 +40,7 @@ def load_required_persona(parser):
 
 
 def analyze_dataset(dataset_path, raw_data, device):
-    # Report actual file size and loaded JSONL characteristics.
+    # Print dataset summary
     file_size = os.path.getsize(dataset_path)
     keys = sorted({str(key) for row in raw_data for key in row})
     print("\n" + "=" * 48)
@@ -70,7 +69,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"LML {VERSION}")
     parser.add_argument("--dataset", type=str, help="Path to the JSONL training dataset")
     parser.add_argument("--ftllm", type=str, help="Path to the local generator/factory model")
-    # Optional on purpose: AST-only review is allowed when no verifier is installed.
+    # Optional verifier (AST-only if omitted)
     parser.add_argument(
         "--verifier-llm",
         type=str,
@@ -111,7 +110,7 @@ def main(argv=None):
             f"--ftllm does not look like a Hugging Face model directory "
             f"(missing config.json): {args.ftllm}"
         )
-    # Validate the verifier only when the user asked for one.
+    # Check verifier path if set
     if args.verifier_llm is not None:
         if not os.path.isdir(args.verifier_llm):
             parser.error(f"verifier model path must be a local directory: {args.verifier_llm}")
@@ -134,7 +133,7 @@ def main(argv=None):
         except OSError as exc:
             parser.error(f"could not create --logging directory {args.logging}: {exc}")
 
-    # Fail before loading large ML models if the required persona is missing.
+    # Persona required before model load
     persona_path, persona_content = load_required_persona(parser)
 
     def write_log(message):

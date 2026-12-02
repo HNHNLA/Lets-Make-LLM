@@ -1,4 +1,4 @@
-"""Core generation / verification helpers and the end-to-end LMLPipeline."""
+"""Generator, verifier, and pipeline."""
 
 import gc
 import json
@@ -22,12 +22,12 @@ from lml_utils import (
     validate_generated_python,
 )
 
-# Planning cap for interactive / FTLLM size suggestions (billions of parameters).
+# Max suggested size (B params)
 MAX_TARGET_PARAMETERS_B = 10000
 
 
 class LMLCore:
-    """Thin wrapper around one local causal LM used as generator or verifier."""
+    """One local LM (generator or verifier)."""
 
     def __init__(self, model_path, role="generator"):
         self.path = model_path
@@ -37,7 +37,7 @@ class LMLCore:
         self.tokenizer = None
 
     def load_model(self):
-        # Load the language model assigned to this pipeline role from local files.
+        # Load model
         print(f"[i] Loading {self.role} model on {self.device}: {self.path}")
         self.tokenizer = AutoTokenizer.from_pretrained(self.path, local_files_only=True)
         if self.tokenizer.pad_token is None and self.tokenizer.eos_token is not None:
@@ -51,7 +51,7 @@ class LMLCore:
         self.model.eval()
 
     def unload_model(self):
-        # Release model memory between generation and verification phases.
+        # Free VRAM
         if self.model is not None:
             del self.model
             self.model = None
@@ -68,7 +68,7 @@ class LMLCore:
                 pass
 
     def generate(self, prompt, system_prompt="", max_len=1200):
-        # Generate one response from the currently loaded model.
+        # Generate text
         if self.model is None or self.tokenizer is None:
             raise RuntimeError(f"The {self.role} model is not loaded.")
         messages = []
@@ -91,8 +91,7 @@ class LMLCore:
         else:
             rendered = f"User: {prompt}\nAssistant:"
         inputs = self.tokenizer(rendered, return_tensors="pt")
-        # Leave room for the completion. Oversized prompts (persona + report) otherwise
-        # crash inside generate() instead of returning a truncated attempt.
+        # Truncate prompt to fit context
         context_limit = getattr(self.tokenizer, "model_max_length", None)
         if not isinstance(context_limit, int) or context_limit <= 0 or context_limit > 10**7:
             context_limit = getattr(getattr(self.model, "config", None), "max_position_embeddings", 4096)
@@ -127,7 +126,7 @@ class LMLCore:
         ).strip()
 
     def verify_code(self, code, task_description, output_dir=None, max_len=900):
-        # Ask the separate verifier model to review code without executing it.
+        # Ask verifier for JSON review
         prompt = (
             "Review the Python code below. Return ONLY a JSON object with keys "
             '"approved" (boolean), "issues" (array of strings), and "summary" (string). '
@@ -168,7 +167,7 @@ class LMLCore:
 
 
 def summarize_dataset(raw_data):
-    # Build a compact schema and sample report without sending the full dataset to the model.
+    # Compact dataset report for prompts
     keys = sorted({str(key) for item in raw_data for key in item.keys()})
     type_summary = {}
     for key in keys:
@@ -183,7 +182,7 @@ def summarize_dataset(raw_data):
 
 
 class LMLPipeline:
-    """Analyze dataset → generate scripts → AST (/ optional verifier) → run stages."""
+    """Full LML run: analyze, generate, check, execute."""
 
     def __init__(
         self,
@@ -196,7 +195,7 @@ class LMLPipeline:
         persona_path=None,
     ):
         self.generator_path = os.path.abspath(generator_path)
-        # None means AST-only review; callers may omit --verifier-llm.
+        # None = AST-only (no verifier)
         self.verifier_path = os.path.abspath(verifier_path) if verifier_path else None
         self.dataset_path = os.path.abspath(dataset_path)
         self.save_dir = os.path.abspath(save_dir)
@@ -221,8 +220,7 @@ class LMLPipeline:
                 context["gpu_memory_gib"] = round(props.total_memory / (1024 ** 3), 2)
         except Exception as exc:
             context["gpu_probe_note"] = str(exc)
-        # Linux/macOS: use sysconf. Windows: query total physical memory via
-        # the built-in Win32 API so no additional Python package is required.
+        # System RAM (unix sysconf / Windows ctypes)
         try:
             if hasattr(os, "sysconf"):
                 pages = os.sysconf("SC_PHYS_PAGES")
@@ -376,8 +374,7 @@ class LMLPipeline:
 
     @staticmethod
     def _ask_until_valid(prompt, parse):
-        # Re-ask on bad input instead of aborting a run that has already loaded a model.
-        # End of input counts as an empty answer, which selects the default.
+        # Re-prompt until valid (EOF = default)
         while True:
             try:
                 answer = input(prompt).strip()
@@ -390,7 +387,7 @@ class LMLPipeline:
 
     @staticmethod
     def _script_python():
-        # A frozen lml.exe cannot run generated scripts itself, so it needs a real Python.
+        # Frozen exe needs a real Python for scripts
         if getattr(sys, "frozen", False):
             interpreter = os.environ.get("LML_PYTHON") or shutil.which("python3") or shutil.which("python")
             if not interpreter:
@@ -407,7 +404,7 @@ class LMLPipeline:
             stream.write("\n")
 
     def _run_generated_script(self, script_path, stage_dir):
-        # Execute generated scripts after static checks; this is not a security sandbox.
+        # Run generated script (not a sandbox)
         env = os.environ.copy()
         env.update({
             "HF_HUB_OFFLINE": "1",
@@ -446,8 +443,7 @@ class LMLPipeline:
             )
 
     def _generator_system_prompt(self, task_specific):
-        # The user's lml_persona.md is mandatory and is the system identity for FTLLM.
-        # Do not silently fall back to a generic system prompt.
+        # Persona is required system prompt
         if not self.persona_content.strip():
             raise RuntimeError("FTLLM blocked: required lml_persona.md is missing or empty.")
         return (
@@ -464,7 +460,7 @@ class LMLPipeline:
     def _generate_and_review(self, generator, verifier, code_prompt, system_prompt,
                              task_description, code_path, review_path, allowed_imports,
                              max_tokens, output_dir=None, max_revisions=2):
-        # One initial generation plus up to max_revisions feedback-driven rewrites.
+        # Generate + AST + optional verifier (+ rewrites)
         if max_revisions < 0:
             raise ValueError("max_revisions must be zero or greater.")
 
@@ -486,13 +482,12 @@ class LMLPipeline:
                     "summary": "Empty code response.",
                 }
             else:
-                # Keep the latest attempt on disk even when static checks fail, so the
-                # rejected script can be inspected under code/.
+                # Save attempt even if AST fails
                 code_path.write_text(code + "\n", encoding="utf-8")
                 try:
                     validate_generated_python(code, allowed_imports)
                 except Exception as exc:
-                    # Static-check failures are fed back to FTLLM instead of aborting the pipeline.
+                    # Feed AST errors back for rewrite
                     review = {
                         "approved": False,
                         "issues": [f"Static validation failed: {type(exc).__name__}: {exc}"],
@@ -560,7 +555,7 @@ class LMLPipeline:
         )
 
     def run(self, raw_data):
-        # Define all durable artifacts under --save_dir.
+        # Create output dirs
         os.makedirs(self.save_dir, exist_ok=True)
         save_path = Path(self.save_dir)
         work_dir = save_path / "work"
@@ -597,7 +592,7 @@ class LMLPipeline:
             print("[i] Running without --verifier-llm; only the AST safety check will review code.")
         try:
             generator.load_model()
-            # Ask the generator to apply the persona and return a machine-readable plan.
+            # Dataset analysis JSON from FTLLM
             analysis_prompt = (
                 "Analyze the supplied JSONL dataset report. Return ONLY one JSON object with keys: "
                 '"dataset_quality" (string), "curriculum" (array with Foundation, Application, Practical '
