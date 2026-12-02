@@ -1,3 +1,5 @@
+"""Core generation / verification helpers and the end-to-end LMLPipeline."""
+
 import gc
 import json
 import os
@@ -20,10 +22,13 @@ from lml_utils import (
     validate_generated_python,
 )
 
+# Planning cap for interactive / FTLLM size suggestions (billions of parameters).
 MAX_TARGET_PARAMETERS_B = 10000
 
 
 class LMLCore:
+    """Thin wrapper around one local causal LM used as generator or verifier."""
+
     def __init__(self, model_path, role="generator"):
         self.path = model_path
         self.role = role
@@ -178,6 +183,8 @@ def summarize_dataset(raw_data):
 
 
 class LMLPipeline:
+    """Analyze dataset → generate scripts → AST (/ optional verifier) → run stages."""
+
     def __init__(
         self,
         generator_path,
@@ -189,6 +196,7 @@ class LMLPipeline:
         persona_path=None,
     ):
         self.generator_path = os.path.abspath(generator_path)
+        # None means AST-only review; callers may omit --verifier-llm.
         self.verifier_path = os.path.abspath(verifier_path) if verifier_path else None
         self.dataset_path = os.path.abspath(dataset_path)
         self.save_dir = os.path.abspath(save_dir)

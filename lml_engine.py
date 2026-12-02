@@ -1,3 +1,5 @@
+"""CLI entry point for LML (`lml` / `python lml_engine.py`)."""
+
 import argparse
 import os
 import sys
@@ -8,8 +10,8 @@ from lml_version import VERSION
 def resolve_persona_path():
     # Support source checkouts, editable installs, and the data-file install location.
     candidates = []
-    # In a PyInstaller-frozen Windows install, the persona is installed beside
-    # lml.exe by setup.iss, not inside the temporary _MEIPASS bundle directory.
+    # Frozen Windows exe (build_windows_exe.bat): persona sits beside lml.exe,
+    # not inside PyInstaller's temporary _MEIPASS extract directory.
     if getattr(sys, "frozen", False):
         candidates.append(Path(sys.executable).resolve().parent / "lml_persona.md")
 
@@ -68,6 +70,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"LML {VERSION}")
     parser.add_argument("--dataset", type=str, help="Path to the JSONL training dataset")
     parser.add_argument("--ftllm", type=str, help="Path to the local generator/factory model")
+    # Optional on purpose: AST-only review is allowed when no verifier is installed.
     parser.add_argument(
         "--verifier-llm",
         type=str,
@@ -108,6 +111,7 @@ def main(argv=None):
             f"--ftllm does not look like a Hugging Face model directory "
             f"(missing config.json): {args.ftllm}"
         )
+    # Validate the verifier only when the user asked for one.
     if args.verifier_llm is not None:
         if not os.path.isdir(args.verifier_llm):
             parser.error(f"verifier model path must be a local directory: {args.verifier_llm}")

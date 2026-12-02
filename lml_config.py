@@ -1,3 +1,5 @@
+"""Runtime device/dtype defaults and training-method recipes for code generation."""
+
 import torch
 
 from lml_version import VERSION  # noqa: F401  (re-exported for compatibility)

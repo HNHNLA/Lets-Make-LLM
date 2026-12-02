@@ -1,3 +1,5 @@
+"""JSONL dataset loading and UTF-8 cleanup helpers used before generation."""
+
 import json
 import os
 
