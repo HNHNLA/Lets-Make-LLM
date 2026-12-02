@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build lml_<version>_all.deb from the project root (run: bash build_deb.sh)
+# Build an Architecture: all .deb from the project root (run: bash build_deb.sh).
+# "all" means the package is CPU-architecture independent (amd64, arm64, ...):
+# it ships pure Python and a /usr/bin/lml launcher.
 set -euo pipefail
 
 PKG="lml"
@@ -45,8 +47,9 @@ Recommends: python3-venv, python3-pip
 Installed-Size: ${SIZE}
 Maintainer: ${MAINTAINER}
 Description: Let's Make LLM - AI-assisted model training pipeline
- Alpha release. Requires torch, transformers, datasets, accelerate and
- tokenizers in the Python environment that runs it (see LML_PYTHON).
+ Architecture-independent alpha package (Architecture: all). Requires
+ torch, transformers, datasets, accelerate, tokenizers, peft and
+ galore-torch in the Python environment that runs it (see LML_PYTHON).
 CONTROL
 
 chmod 755 "$ROOT/DEBIAN"

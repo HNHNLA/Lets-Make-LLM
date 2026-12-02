@@ -51,7 +51,9 @@ lml --version
 
 If you need a specific CUDA or ROCm build of PyTorch, install it from [pytorch.org](https://pytorch.org) first, then run `pip install -e .`.
 
-### Option B: Debian / Ubuntu (.deb)
+### Option B: Debian / Ubuntu (.deb, any CPU architecture)
+
+The `.deb` is built as `Architecture: all` (pure Python + launcher), so the same package works on amd64, arm64, and other dpkg architectures.
 
 ```bash
 git clone https://github.com/HNHNLA/Lets-Make-LLM.git
@@ -73,16 +75,15 @@ Uninstall:
 sudo apt purge lml
 ```
 
-### Option C: Windows installer
+### Option C: Windows (`.exe`)
 
-Pre-compiled `.exe` binaries are not included. On Windows, use Option A. An Inno Setup script (`setup.iss`) is provided for anyone who wants to build an installer; this path is **experimental and untested** for this release. It expects `dist\lml\lml.exe`:
+Pre-built binaries are not shipped. On Windows, either use Option A (`pip install -e .`) or build a standalone `lml.exe` with the included script:
 
 ```cmd
-pip install pyinstaller
-pyinstaller --onefile --name lml --distpath dist/lml lml_engine.py
+build_windows_exe.bat
 ```
 
-Bundling PyTorch with PyInstaller may require additional options.
+That produces `dist\lml\lml.exe` and copies `lml_persona.md` beside it. PyTorch is usually **not** fully bundled; set `LML_PYTHON` to a Python environment that has the ML dependencies when running generated training scripts. An optional Inno Setup script (`setup.iss`) still exists if you want an installer around that exe, but the supported Windows build path for this release is the exe itself.
 
 ## Usage
 
@@ -142,7 +143,7 @@ lml_output/
 
 * **v0.1.0-alpha (Core Skeleton Architecture)**: initial project structure, including CLI routing, dataset loading, system logging, and the basic training-pipeline skeleton.
 * **v1.0.0-alpha (AI-Assisted Model-Building Pipeline)**: AI-generated tokenizer and training code, independent verifier review, AST safety check, interactive size recommendation and precision selection, `lml --version`, and `pip install -e .`.
-* **Possible next steps (not promised)**: sandboxed execution, a dataset damage report, and a Windows installer.
+* **Possible next steps (not promised)**: sandboxed execution, a dataset damage report, and a fuller Windows packaging path.
 
 **Note:** The roadmap is subject to change. Features may be added, removed, or modified during development.
 
@@ -201,7 +202,9 @@ lml --version
 
 특정 CUDA 또는 ROCm 빌드의 PyTorch가 필요하면 [pytorch.org](https://pytorch.org)에서 먼저 설치한 뒤 `pip install -e .`를 실행하세요.
 
-### 방법 B: Debian / Ubuntu (.deb)
+### 방법 B: Debian / Ubuntu (.deb, CPU 아키텍처 무관)
+
+`.deb`는 `Architecture: all`(순수 파이썬 + 실행기)로 빌드되므로 amd64, arm64 등 dpkg 아키텍처에서 같은 패키지를 씁니다.
 
 ```bash
 git clone https://github.com/HNHNLA/Lets-Make-LLM.git
@@ -223,16 +226,15 @@ LML_PYTHON=/path/to/venv/bin/python lml --version
 sudo apt purge lml
 ```
 
-### 방법 C: Windows 설치 프로그램
+### 방법 C: Windows (`.exe`)
 
-사전 컴파일된 `.exe` 바이너리는 포함되어 있지 않습니다. Windows에서는 방법 A를 사용하세요. 설치 프로그램을 직접 빌드하려는 경우를 위해 Inno Setup 스크립트(`setup.iss`)가 제공되지만, 이 방법은 이번 릴리스에서 **실험적이며 테스트되지 않았습니다**. 스크립트는 `dist\lml\lml.exe`를 기대합니다:
+사전 빌드 바이너리는 포함되어 있지 않습니다. Windows에서는 방법 A(`pip install -e .`)를 쓰거나, 아래 스크립트로 `lml.exe`만 빌드하세요.
 
 ```cmd
-pip install pyinstaller
-pyinstaller --onefile --name lml --distpath dist/lml lml_engine.py
+build_windows_exe.bat
 ```
 
-PyInstaller로 PyTorch를 번들하려면 추가 옵션이 필요할 수 있습니다.
+결과물은 `dist\lml\lml.exe`이고, 같은 폴더에 `lml_persona.md`가 복사됩니다. PyTorch는 보통 exe에 완전히 묶이지 않으므로, 생성된 학습 스크립트를 돌릴 때는 ML 의존성이 있는 Python을 `LML_PYTHON`으로 지정하세요. Inno Setup 스크립트(`setup.iss`)는 선택 사항이며, 이번 릴리스의 Windows 지원 경로는 exe 빌드입니다.
 
 ## 사용법
 
@@ -292,6 +294,6 @@ lml_output/
 
 * **v0.1.0-alpha (핵심 골격 아키텍처)**: CLI 라우팅, 데이터셋 로딩, 시스템 로깅, 기본 학습 파이프라인 골격을 포함한 초기 프로젝트 구조.
 * **v1.0.0-alpha (AI 지원 모델 구축 파이프라인)**: AI 기반 토크나이저 및 학습 코드 생성, 독립적인 검증자 리뷰, AST 안전 검사, 대화형 크기 추천과 정밀도 선택, `lml --version`, `pip install -e .`.
-* **다음 단계 후보 (확정 아님)**: 샌드박스 실행, 데이터셋 손상 리포트, Windows 설치 프로그램.
+* **다음 단계 후보 (확정 아님)**: 샌드박스 실행, 데이터셋 손상 리포트, Windows 패키징 보강.
 
 **참고:** 로드맵은 변경될 수 있습니다. 개발 중 기능이 추가, 제거, 수정될 수 있습니다.
