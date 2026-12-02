@@ -2,6 +2,9 @@ import unittest
 
 from lml_utils import (
     CodeValidationError,
+    Logger,
+    coerce_positive_number,
+    coerce_string_list,
     extract_code,
     extract_json,
     truncate_for_prompt,
@@ -162,6 +165,46 @@ class ExtractJsonTests(unittest.TestCase):
     def test_truncated_object_raises_value_error(self):
         with self.assertRaises(ValueError):
             extract_json('{"a": {"b": 1}, "c":')
+
+    def test_nan_and_infinity_rejected(self):
+        for text in ('{"a": NaN}', '{"a": Infinity}', '{"a": -Infinity}'):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    extract_json(text)
+
+
+class CoerceHelperTests(unittest.TestCase):
+    def test_positive_number_accepts_numeric_strings(self):
+        self.assertEqual(coerce_positive_number("1.5"), 1.5)
+        self.assertEqual(coerce_positive_number("2B"), 2.0)
+        self.assertEqual(coerce_positive_number(3), 3)
+
+    def test_positive_number_rejects_bool_and_junk(self):
+        with self.assertRaises(ValueError):
+            coerce_positive_number(True)
+        with self.assertRaises(ValueError):
+            coerce_positive_number("big")
+        with self.assertRaises(ValueError):
+            coerce_positive_number(float("nan"))
+
+    def test_string_list_normalization(self):
+        self.assertEqual(coerce_string_list(None), [])
+        self.assertEqual(coerce_string_list("x"), ["x"])
+        self.assertEqual(coerce_string_list(["a", 2]), ["a", "2"])
+        self.assertEqual(coerce_string_list(9), ["9"])
+
+
+class LoggerTests(unittest.TestCase):
+    def test_file_path_is_rejected(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "notadir")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("x")
+            with self.assertRaises(NotADirectoryError):
+                Logger.log("hi", path)
 
 
 class TruncateForPromptTests(unittest.TestCase):

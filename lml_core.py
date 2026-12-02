@@ -12,6 +12,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 import lml_config
 from lml_dataset_loader import write_cleaned_jsonl
 from lml_utils import (
+    coerce_positive_number,
+    coerce_string_list,
     extract_code,
     extract_json,
     truncate_for_prompt,
@@ -84,7 +86,26 @@ class LMLCore:
         else:
             rendered = f"User: {prompt}\nAssistant:"
         inputs = self.tokenizer(rendered, return_tensors="pt")
-        input_device = next(self.model.parameters()).device
+        # Leave room for the completion. Oversized prompts (persona + report) otherwise
+        # crash inside generate() instead of returning a truncated attempt.
+        context_limit = getattr(self.tokenizer, "model_max_length", None)
+        if not isinstance(context_limit, int) or context_limit <= 0 or context_limit > 10**7:
+            context_limit = getattr(getattr(self.model, "config", None), "max_position_embeddings", 4096)
+        if not isinstance(context_limit, int) or context_limit <= 0:
+            context_limit = 4096
+        max_input = max(1, context_limit - max(1, max_len))
+        if inputs["input_ids"].shape[1] > max_input:
+            inputs["input_ids"] = inputs["input_ids"][:, -max_input:]
+            if "attention_mask" in inputs:
+                inputs["attention_mask"] = inputs["attention_mask"][:, -max_input:]
+            print(
+                f"[!] {self.role} prompt truncated to {max_input} tokens "
+                f"(context limit {context_limit})."
+            )
+        try:
+            input_device = next(self.model.parameters()).device
+        except StopIteration as exc:
+            raise RuntimeError(f"The {self.role} model has no parameters.") from exc
         inputs = {key: value.to(input_device) for key, value in inputs.items()}
         generation_args = {
             "max_new_tokens": max_len,
@@ -92,6 +113,8 @@ class LMLCore:
         }
         if self.tokenizer.pad_token_id is not None:
             generation_args["pad_token_id"] = self.tokenizer.pad_token_id
+        if self.tokenizer.eos_token_id is not None:
+            generation_args["eos_token_id"] = self.tokenizer.eos_token_id
         with torch.inference_mode():
             output = self.model.generate(**inputs, **generation_args)
         return self.tokenizer.decode(
@@ -123,25 +146,20 @@ class LMLCore:
                 "issues": [f"Verifier did not return valid JSON: {type(exc).__name__}: {exc}"],
                 "summary": "Malformed verifier response; return the required JSON object.",
             }
-        if not isinstance(result.get("approved"), bool):
+        approved = result.get("approved")
+        if isinstance(approved, str) and approved.strip().lower() in {"true", "false"}:
+            approved = approved.strip().lower() == "true"
+        if not isinstance(approved, bool):
             return {
                 "approved": False,
                 "issues": ["Verifier JSON is missing a boolean 'approved' field."],
                 "summary": "Malformed verifier JSON schema.",
             }
-        if not isinstance(result.get("issues", []), list):
-            return {
-                "approved": False,
-                "issues": ["Verifier JSON field 'issues' must be an array."],
-                "summary": "Malformed verifier JSON schema.",
-            }
-        if not isinstance(result.get("summary", ""), str):
-            return {
-                "approved": False,
-                "issues": ["Verifier JSON field 'summary' must be a string."],
-                "summary": "Malformed verifier JSON schema.",
-            }
-        return result
+        issues = coerce_string_list(result.get("issues", []))
+        summary = result.get("summary", "")
+        if not isinstance(summary, str):
+            summary = str(summary)
+        return {"approved": approved, "issues": issues, "summary": summary}
 
 
 def summarize_dataset(raw_data):
@@ -240,25 +258,28 @@ class LMLPipeline:
             "HARDWARE:\n" + json.dumps(hardware, ensure_ascii=False)
             + "\nDATASET REPORT:\n" + json.dumps(report, ensure_ascii=False)
         )
-        recommendation = extract_json(generator.generate(
-            prompt,
-            system_prompt=self._generator_system_prompt(
-                "Recommend conservatively. Output valid JSON only."
-            ),
-            max_len=500,
-        ))
-        suggested = recommendation.get("recommended_parameters_b")
-        if (
-            isinstance(suggested, bool)
-            or not isinstance(suggested, (int, float))
-            or not 0 < suggested <= MAX_TARGET_PARAMETERS_B
-        ):
+        try:
+            recommendation = extract_json(generator.generate(
+                prompt,
+                system_prompt=self._generator_system_prompt(
+                    "Recommend conservatively. Output valid JSON only."
+                ),
+                max_len=500,
+            ))
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"FTLLM sizing recommendation was not valid JSON: {exc}"
+            ) from exc
+        try:
+            suggested = coerce_positive_number(
+                recommendation.get("recommended_parameters_b"),
+                "recommended_parameters_b",
+            )
+        except ValueError as exc:
+            raise ValueError(f"FTLLM returned an invalid recommended_parameters_b: {exc}") from exc
+        if not 0 < suggested <= MAX_TARGET_PARAMETERS_B:
             raise ValueError("FTLLM returned an invalid recommended_parameters_b value.")
-        cautions = recommendation.get("cautions", [])
-        if isinstance(cautions, str):
-            cautions = [cautions]
-        elif not isinstance(cautions, list):
-            cautions = []
+        cautions = coerce_string_list(recommendation.get("cautions", []))
 
         print("\n" + "=" * 56)
         print(" LML INTERACTIVE MODEL SETTINGS")
@@ -354,7 +375,7 @@ class LMLPipeline:
 
     def _write_json(self, path, payload):
         with open(path, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            json.dump(payload, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.write("\n")
 
     def _run_generated_script(self, script_path, stage_dir):
@@ -437,6 +458,9 @@ class LMLPipeline:
                     "summary": "Empty code response.",
                 }
             else:
+                # Keep the latest attempt on disk even when static checks fail, so the
+                # rejected script can be inspected under code/.
+                code_path.write_text(code + "\n", encoding="utf-8")
                 try:
                     validate_generated_python(code, allowed_imports)
                 except Exception as exc:
@@ -447,7 +471,6 @@ class LMLPipeline:
                         "summary": "Generated code did not pass the static validation policy.",
                     }
                 else:
-                    code_path.write_text(code + "\n", encoding="utf-8")
                     verifier.load_model()
                     try:
                         review = verifier.verify_code(
@@ -541,7 +564,12 @@ class LMLPipeline:
                 ),
                 max_len=1400,
             )
-            analysis = extract_json(analysis_raw)
+            try:
+                analysis = extract_json(analysis_raw)
+            except (ValueError, json.JSONDecodeError) as exc:
+                raise ValueError(
+                    f"FTLLM dataset analysis was not valid JSON: {exc}"
+                ) from exc
             expected_keys = {
                 "dataset_quality", "curriculum", "tokenizer_recommendations",
                 "training_recommendations", "risks",

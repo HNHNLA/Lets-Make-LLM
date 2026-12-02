@@ -93,26 +93,54 @@ def main(argv=None):
         parser.error("the following arguments are required: " + ", ".join(missing))
     if args.max_length < 8:
         parser.error("--max-length must be at least 8")
+    if args.max_length > 131072:
+        parser.error("--max-length must be at most 131072")
     if not os.path.isfile(args.dataset):
         parser.error(f"dataset file does not exist: {args.dataset}")
     if not os.path.isdir(args.ftllm):
         parser.error(f"generator model path must be a local directory: {args.ftllm}")
     if not os.path.isdir(args.verifier_llm):
         parser.error(f"verifier model path must be a local directory: {args.verifier_llm}")
+    for label, path in (("--ftllm", args.ftllm), ("--verifier-llm", args.verifier_llm)):
+        if not (Path(path) / "config.json").is_file():
+            parser.error(
+                f"{label} does not look like a Hugging Face model directory "
+                f"(missing config.json): {path}"
+            )
+    if os.path.isfile(args.save_dir):
+        parser.error(f"--save_dir is a file, not a directory: {args.save_dir}")
+    try:
+        os.makedirs(args.save_dir, exist_ok=True)
+    except OSError as exc:
+        parser.error(f"could not create --save_dir {args.save_dir}: {exc}")
+    if args.logging is not None:
+        if os.path.isfile(args.logging):
+            parser.error(f"--logging is a file, not a directory: {args.logging}")
+        try:
+            os.makedirs(args.logging, exist_ok=True)
+        except OSError as exc:
+            parser.error(f"could not create --logging directory {args.logging}: {exc}")
 
     # Fail before loading large ML models if the required persona is missing.
     persona_path, persona_content = load_required_persona(parser)
+
+    def write_log(message):
+        if not args.logging:
+            return
+        try:
+            from lml_utils import Logger
+            Logger.log(message, args.logging)
+        except OSError as log_exc:
+            print(f"[!] could not write log: {log_exc}", file=sys.stderr)
 
     try:
         import lml_config
         from lml_core import LMLPipeline
         from lml_dataset_loader import DatasetLoader
-        from lml_utils import Logger
 
         raw_data = DatasetLoader(args.dataset).load_data()
         analyze_dataset(args.dataset, raw_data, lml_config.DEVICE)
-        if args.logging:
-            Logger.log(f"LML v{VERSION} pipeline started.", args.logging)
+        write_log(f"LML v{VERSION} pipeline started.")
 
         pipeline = LMLPipeline(
             generator_path=args.ftllm,
@@ -124,17 +152,15 @@ def main(argv=None):
             persona_path=str(persona_path),
         )
         pipeline.run(raw_data)
-        if args.logging:
-            Logger.log("LML pipeline completed.", args.logging)
+        write_log("LML pipeline completed.")
         return 0
     except KeyboardInterrupt:
         print("\n[!] Interrupted by user.", file=sys.stderr)
+        write_log("ERROR: Interrupted by user.")
         return 130
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
-        if args.logging:
-            from lml_utils import Logger
-            Logger.log(f"ERROR: {exc}", args.logging)
+        write_log(f"ERROR: {exc}")
         return 1
 
 if __name__ == "__main__":

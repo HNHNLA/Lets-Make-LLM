@@ -58,6 +58,11 @@ def write_cleaned_jsonl(raw_data, output_path):
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     cleaned_data = [remove_replacement_characters(row) for row in raw_data]
     with open(output_path, "w", encoding="utf-8", newline="\n") as stream:
-        for row in cleaned_data:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        for index, row in enumerate(cleaned_data, start=1):
+            try:
+                stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Dataset row {index} is not JSON-serializable: {exc}"
+                ) from exc
     return cleaned_data

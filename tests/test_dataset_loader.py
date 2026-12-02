@@ -60,6 +60,12 @@ class CleaningTests(unittest.TestCase):
             with open(out, encoding="utf-8") as stream:
                 self.assertEqual(json.loads(stream.readline()), {"a": "xy", "b": "한글"})
 
+    def test_non_serializable_row_raises_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "bad.jsonl")
+            with self.assertRaisesRegex(ValueError, "row 1"):
+                write_cleaned_jsonl([{"a": {1, 2}}], out)
+
 
 if __name__ == "__main__":
     unittest.main()

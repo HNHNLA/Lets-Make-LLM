@@ -8,7 +8,11 @@ class Logger:
     @staticmethod
     def log(message, log_dir="."):
         # Create the log directory when it does not exist.
+        if os.path.isfile(log_dir):
+            raise NotADirectoryError(f"logging path is a file, not a directory: {log_dir}")
         os.makedirs(log_dir, exist_ok=True)
+        if not os.path.isdir(log_dir):
+            raise NotADirectoryError(f"logging path is not a directory: {log_dir}")
         date_str = datetime.datetime.now().strftime("%Y-%m-%d")
         filepath = os.path.join(log_dir, f"{date_str}-lml.log")
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -56,6 +60,11 @@ def truncate_for_prompt(value, max_chars=500, max_items=20):
     return value
 
 
+def _reject_nonfinite_json_constant(value):
+    # Python's json module accepts NaN/Infinity by default; reject them for engine data.
+    raise ValueError(f"JSON constant {value!r} is not allowed.")
+
+
 def extract_json(text):
     # Decode the first JSON object in a model response, ignoring any prose after it.
     cleaned = text.strip()
@@ -63,10 +72,39 @@ def extract_json(text):
     start = cleaned.find("{")
     if start < 0:
         raise ValueError("The AI response did not contain a JSON object.")
-    result, _ = json.JSONDecoder().raw_decode(cleaned, start)
+    result, _ = json.JSONDecoder(parse_constant=_reject_nonfinite_json_constant).raw_decode(
+        cleaned, start
+    )
     if not isinstance(result, dict):
         raise ValueError("The AI response JSON must be an object.")
     return result
+
+
+def coerce_positive_number(value, name="value"):
+    # Accept ints/floats or numeric strings. Reject bools, NaN, and non-numeric junk.
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number, not a boolean.")
+    if isinstance(value, str):
+        value = value.strip().rstrip("Bb")
+        try:
+            value = float(value)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be numeric.") from exc
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be numeric.")
+    if value != value or value in (float("inf"), float("-inf")):  # NaN/Inf
+        raise ValueError(f"{name} must be a finite number.")
+    return value
+
+
+def coerce_string_list(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [item if isinstance(item, str) else str(item) for item in value]
+    return [str(value)]
 
 
 # ---------------------------------------------------------------------------
