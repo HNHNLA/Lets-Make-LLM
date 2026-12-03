@@ -4,7 +4,7 @@
 #define AppName "LML"
 ; Keep in sync with VERSION in lml_version.py.
 #define AppVersion "1.1.0-alpha"
-#define AppPublisher "nether1082"
+#define AppPublisher "HNHNLA"
 #define AppExeName "lml.exe"
 
 [Setup]

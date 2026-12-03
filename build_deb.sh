@@ -7,7 +7,7 @@ PKG="lml"
 SRC_VERSION=$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' lml_version.py 2>/dev/null || true)
 [ -n "$SRC_VERSION" ] || { echo "could not read VERSION from lml_version.py (run this from the project root)" >&2; exit 1; }
 VERSION=$(printf '%s' "$SRC_VERSION" | tr '-' '~')
-MAINTAINER="nether1082 <gitdev@nether1082.pe.kr>"
+MAINTAINER="HNHNLA"
 ROOT="build/${PKG}_${VERSION}"
 DEB="build/${PKG}_${VERSION}_all.deb"
 
