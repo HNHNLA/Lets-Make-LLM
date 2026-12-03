@@ -1,5 +1,5 @@
-# LML (Let's Make LLM) - Alpha v1.0.0
-[한국어로 보기](#lml-lets-make-llm---알파-v100)
+# LML (Let's Make LLM) - Alpha v1.1.0
+[한국어로 보기](#lml-lets-make-llm---알파-v110)
 
 > A meta-AI engine where a base model acts as an architect to design and build new model structures.
 
@@ -16,7 +16,7 @@ LML is an early **alpha**. The full pipeline (analysis → code generation → v
 4. **Tokenizer** – the generator writes tokenizer-training code → AST safety check → optional verifier review (rewritten on rejection) → the script runs and saves the tokenizer.
 5. **Training** – the generator writes hardware-aware training code → the same checks → the script runs and saves the final model.
 
-## Features in v1.0.0-alpha
+## Features in v1.1.0-alpha
 
 * **AI-based tokenizer design and code generation**: analyzes the dataset and generates tokenizer-training code suited to it.
 * **Hardware-aware training code generation**: generates training code based on the detected hardware and the selected precision.
@@ -60,7 +60,7 @@ git clone https://github.com/HNHNLA/Lets-Make-LLM.git
 cd Lets-Make-LLM
 bash build_deb.sh
 cd build
-sudo apt install ./lml_1.0.0~alpha_all.deb
+sudo apt install ./lml_1.1.0~alpha_all.deb
 ```
 
 The package depends on Python 3.10+ but **does not install** PyTorch or the other Python packages. Point the launcher at a Python environment that has them:
@@ -142,15 +142,16 @@ lml_output/
 ## Project Roadmap
 
 * **v0.1.0-alpha (Core Skeleton Architecture)**: initial project structure, including CLI routing, dataset loading, system logging, and the basic training-pipeline skeleton.
-* **v1.0.0-alpha (AI-Assisted Model-Building Pipeline)**: AI-generated tokenizer and training code, independent verifier review, AST safety check, interactive size recommendation and precision selection, `lml --version`, and `pip install -e .`.
-* **Possible next steps (not promised)**: sandboxed execution, a dataset damage report, and a fuller Windows packaging path.
+* **v1.0.0-alpha (AI-Assisted Model-Building Pipeline)**: AI-generated tokenizer and training code, verifier review, AST safety check, interactive size recommendation and precision selection, `lml --version`, and `pip install -e .`.
+* **v1.1.0-alpha (Training Methods & Hardening)**: GaLore / ReLoRA training methods, optional `--verifier-llm`, stronger AST checks, unit tests, architecture-independent `.deb`, and Windows `lml.exe` build script.
+* **Possible next steps (not promised)**: sandboxed execution (e.g. Docker), and a dataset damage report.
 
 **Note:** The roadmap is subject to change. Features may be added, removed, or modified during development.
 
 ---
 
-# LML (Let's Make LLM) - 알파 v1.0.0
-[show to english](#lml-lets-make-llm---alpha-v100)
+# LML (Let's Make LLM) - 알파 v1.1.0
+[show to english](#lml-lets-make-llm---alpha-v110)
 
 > 기본 모델이 설계자 역할을 맡아 새로운 모델 구조를 설계하고 구축하는 AI 엔진입니다.
 
@@ -167,7 +168,7 @@ LML은 초기 **알파** 단계입니다. 전체 파이프라인(분석 → 코�
 4. **토크나이저** – 생성기가 토크나이저 학습 코드를 작성 → AST 안전 검사 → 선택적 검증자 리뷰(거절 시 재작성) → 스크립트 실행 후 토크나이저 저장.
 5. **학습** – 생성기가 하드웨어 맞춤 학습 코드를 작성 → 동일한 검사 → 스크립트 실행 후 최종 모델 저장.
 
-## v1.0.0-alpha 기능
+## v1.1.0-alpha 기능
 
 * **AI 기반 토크나이저 설계 및 코드 생성**: 데이터셋을 분석해 그에 맞는 토크나이저 학습 코드를 생성합니다.
 * **하드웨어 인지형 학습 코드 생성**: 감지된 하드웨어와 선택한 정밀도에 맞는 학습 코드를 생성합니다.
@@ -211,7 +212,7 @@ git clone https://github.com/HNHNLA/Lets-Make-LLM.git
 cd Lets-Make-LLM
 bash build_deb.sh
 cd build
-sudo apt install ./lml_1.0.0~alpha_all.deb
+sudo apt install ./lml_1.1.0~alpha_all.deb
 ```
 
 이 패키지는 Python 3.10 이상에 의존하지만 PyTorch와 다른 Python 패키지는 **설치해 주지 않습니다**. 필요한 패키지가 설치된 Python 환경을 실행기에 지정하세요.
@@ -293,7 +294,8 @@ lml_output/
 ## 프로젝트 로드맵
 
 * **v0.1.0-alpha (핵심 골격 아키텍처)**: CLI 라우팅, 데이터셋 로딩, 시스템 로깅, 기본 학습 파이프라인 골격을 포함한 초기 프로젝트 구조.
-* **v1.0.0-alpha (AI 지원 모델 구축 파이프라인)**: AI 기반 토크나이저 및 학습 코드 생성, 독립적인 검증자 리뷰, AST 안전 검사, 대화형 크기 추천과 정밀도 선택, `lml --version`, `pip install -e .`.
-* **다음 단계 후보 (확정 아님)**: 샌드박스 실행, 데이터셋 손상 리포트, Windows 패키징 보강.
+* **v1.0.0-alpha (AI 지원 모델 구축 파이프라인)**: AI 기반 토크나이저 및 학습 코드 생성, 검증자 리뷰, AST 안전 검사, 대화형 크기 추천과 정밀도 선택, `lml --version`, `pip install -e .`.
+* **v1.1.0-alpha (학습 방법 및 안정화)**: GaLore / ReLoRA 학습 방법, 선택적 `--verifier-llm`, AST 검사 강화, 단위 테스트, 아키텍처 무관 `.deb`, Windows `lml.exe` 빌드 스크립트.
+* **다음 단계 후보 (확정 아님)**: 샌드박스 실행(예: Docker), 데이터셋 손상 리포트.
 
 **참고:** 로드맵은 변경될 수 있습니다. 개발 중 기능이 추가, 제거, 수정될 수 있습니다.
