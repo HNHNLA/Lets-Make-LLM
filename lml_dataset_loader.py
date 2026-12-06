@@ -1,20 +1,22 @@
+"""JSONL load + text cleanup."""
+
 import json
 import os
 
 class DatasetLoader:
     def __init__(self, file_path):
-        # Store the JSONL dataset path.
+        # Dataset path
         self.file_path = file_path
 
     def load_data(self):
-        # Validate the dataset path before reading it.
+        # Read JSONL rows
         if not self.file_path or not os.path.isfile(self.file_path):
             raise FileNotFoundError(f"Dataset file not found: {self.file_path}")
 
         data = []
         try:
-            # Ignore invalid UTF-8 byte sequences while preserving JSON errors for review.
-            with open(self.file_path, "r", encoding="utf-8", errors="ignore") as stream:
+            # utf-8-sig: drop BOM; ignore bad bytes
+            with open(self.file_path, "r", encoding="utf-8-sig", errors="ignore") as stream:
                 for line_number, line in enumerate(stream, start=1):
                     if not line.strip():
                         continue
@@ -37,9 +39,9 @@ class DatasetLoader:
         return data
 
 def remove_replacement_characters(value):
-    # Remove Unicode replacement characters from strings, including nested JSON values.
+    # Strip U+FFFD and lone surrogates
     if isinstance(value, str):
-        return value.replace("\ufffd", "")
+        return value.replace("\ufffd", "").encode("utf-8", errors="ignore").decode("utf-8")
     if isinstance(value, list):
         return [remove_replacement_characters(item) for item in value]
     if isinstance(value, dict):
@@ -51,10 +53,15 @@ def remove_replacement_characters(value):
 
 
 def write_cleaned_jsonl(raw_data, output_path):
-    # Persist cleaned JSONL so every later stage uses the same data.
+    # Write cleaned JSONL
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     cleaned_data = [remove_replacement_characters(row) for row in raw_data]
     with open(output_path, "w", encoding="utf-8", newline="\n") as stream:
-        for row in cleaned_data:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        for index, row in enumerate(cleaned_data, start=1):
+            try:
+                stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Dataset row {index} is not JSON-serializable: {exc}"
+                ) from exc
     return cleaned_data

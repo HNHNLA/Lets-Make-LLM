@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Build lml_<version>_all.deb from the project root (run: bash build_deb.sh)
+# Build Architecture: all .deb
 set -euo pipefail
 
 PKG="lml"
-VERSION="1.0.0~alpha"
-MAINTAINER="nether1082 <gitdev@nether1082.pe.kr>"
+# Version from lml_version.py (- -> ~)
+SRC_VERSION=$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' lml_version.py 2>/dev/null || true)
+[ -n "$SRC_VERSION" ] || { echo "could not read VERSION from lml_version.py (run this from the project root)" >&2; exit 1; }
+VERSION=$(printf '%s' "$SRC_VERSION" | tr '-' '~')
+MAINTAINER="HNHNLA"
 ROOT="build/${PKG}_${VERSION}"
 DEB="build/${PKG}_${VERSION}_all.deb"
 
-FILES="lml_core.py lml_engine.py lml_config.py lml_dataset_loader.py lml_utils.py lml_persona.md"
+FILES="lml_core.py lml_engine.py lml_config.py lml_dataset_loader.py lml_utils.py lml_version.py lml_persona.md"
 
-# Fail early if a source file is missing
+# Require source files
 for f in $FILES; do
   [ -f "$f" ] || { echo "missing file: $f (run this from the project root)" >&2; exit 1; }
 done
@@ -18,12 +21,12 @@ done
 rm -rf "$ROOT" "$DEB"
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin"
 
-# Application files (the persona must sit beside lml_engine.py)
+# Install app files
 for f in $FILES; do
   install -Dm644 "$f" "$ROOT/usr/lib/lml/$f"
 done
 
-# Launcher: set LML_PYTHON to use a specific interpreter (e.g. a venv with torch)
+# /usr/bin/lml launcher
 cat > "$ROOT/usr/bin/lml" <<'LAUNCHER'
 #!/bin/sh
 exec "${LML_PYTHON:-python3}" /usr/lib/lml/lml_engine.py "$@"
@@ -42,8 +45,9 @@ Recommends: python3-venv, python3-pip
 Installed-Size: ${SIZE}
 Maintainer: ${MAINTAINER}
 Description: Let's Make LLM - AI-assisted model training pipeline
- Alpha release. Requires torch, transformers, datasets, accelerate and
- tokenizers in the Python environment that runs it (see LML_PYTHON).
+ Architecture-independent alpha package (Architecture: all). Requires
+ torch, transformers, datasets, accelerate, tokenizers, peft and
+ galore-torch in the Python environment that runs it (see LML_PYTHON).
 CONTROL
 
 chmod 755 "$ROOT/DEBIAN"
